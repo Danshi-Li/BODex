@@ -363,14 +363,14 @@ namespace Curobo
       dist_t  max_d[NBPB] = {{ 0.0, 0, 0}};
       int16_t indices[ndpt * 2];
 
-      for (uint8_t i = 0; i < ndpt * 2; i++)
+      for (int i = 0; i < ndpt * 2; i++)
       {
         indices[i] = locations_[(threadIdx.x) * 2 * ndpt + i];
       }
 
 #pragma unroll
 
-      for (uint8_t k = 0; k < ndpt; k++)
+      for (int k = 0; k < ndpt; k++)
       {
         // We are iterating through ndpt pair of spheres across batch
         // if we increase ndpt, then we can compute for more spheres?
@@ -566,6 +566,8 @@ std::vector<torch::Tensor> self_collision_distance(
   {
     threadsPerBlock = nspheres;
   }
+  // Full warps: the reduction uses __ballot_sync / __shfl_down_sync with a full mask.
+  threadsPerBlock = ((threadsPerBlock + 31) / 32) * 32;
   int blocksPerGrid   = (batch_size + nbpb - 1) / nbpb; // number of batches per block
   cudaStream_t stream = at::cuda::getCurrentCUDAStream();
 

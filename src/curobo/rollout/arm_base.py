@@ -360,7 +360,128 @@ class ArmBase(RolloutBase, ArmBaseConfig):
             acceleration=start_state[:, : self.dynamics_model.d_dof],
         )
         self.update_cost_dt(self.dynamics_model.dt_traj_params.base_dt)
+        device = self.tensor_args.device
+        horizon = int(self.dynamics_model.horizon)
+        self._ignore_head_knots = torch.zeros((), device=device, dtype=torch.long)
+        self._ignore_tail_knots = torch.zeros((), device=device, dtype=torch.long)
+        self._ignore_opt_horizon = torch.tensor(max(horizon, 1), device=device, dtype=torch.long)
+        self._coll_t_idx = torch.arange(horizon, device=device, dtype=torch.long)
+        self._ignore_valid_len = torch.full((1,), horizon, device=device, dtype=torch.long)
+        n_dofs = int(self.dynamics_model.d_dof)
+        self._hand_override_q = torch.zeros(n_dofs, **(self.tensor_args.as_torch_dict()))
+        self._hand_override_dof = torch.zeros(n_dofs, device=device, dtype=torch.bool)
+        self._hand_override_knots = torch.zeros((), device=device, dtype=torch.long)
+        self.dynamics_model.fk_position_hook = self._override_fk_position
         return RolloutBase._init_after_config_load(self)
+
+    def set_near_grasp_hand_override(
+        self,
+        q: Optional[torch.Tensor],
+        dof_mask: Optional[torch.Tensor],
+        n_knots: int,
+        opt_horizon: Optional[int] = None,
+    ):
+        """Use ``q`` on the ``dof_mask`` joints for collision on the first ``n_knots`` knots.
+
+        Only forward kinematics sees the override (spheres for scene and self
+        collision); the optimized joint values, bounds and smoothness are
+        unchanged. Knots map to interpolated steps like the near-grasp ignore
+        window. ``n_knots <= 0`` or ``q is None`` disables it.
+        """
+        if opt_horizon is not None:
+            self._ignore_opt_horizon.fill_(max(int(opt_horizon), 1))
+        if q is None or dof_mask is None or int(n_knots) <= 0:
+            self._hand_override_knots.zero_()
+            return
+        self._hand_override_q.copy_(q.reshape(-1).to(self._hand_override_q))
+        self._hand_override_dof.copy_(dof_mask.reshape(-1).to(self._hand_override_dof))
+        self._hand_override_knots.fill_(int(n_knots))
+
+    def _override_fk_position(self, q: torch.Tensor) -> torch.Tensor:
+        if q.ndim != 3:
+            return q
+        b, h = q.shape[0], q.shape[1]
+        _, n = self._head_steps(b, h, self._hand_override_knots, q.device)
+        sel = (self._t_idx(h, q.device).view(1, h) < n.view(-1, 1)).unsqueeze(-1)
+        sel = sel & self._hand_override_dof.view(1, 1, -1)
+        return torch.where(sel, self._hand_override_q.view(1, 1, -1), q)
+
+    def _t_idx(self, h: int, device) -> torch.Tensor:
+        if self._coll_t_idx is None or self._coll_t_idx.numel() != h:
+            self._coll_t_idx = torch.arange(h, device=device, dtype=torch.long)
+        return self._coll_t_idx
+
+    def _valid_len_for(self, b: int, h: int, device) -> torch.Tensor:
+        valid = self._ignore_valid_len
+        if valid is None:
+            valid = torch.full((b,), h, device=device, dtype=torch.long)
+            self._ignore_valid_len = valid
+        elif valid.shape[0] == 1 and b > 1:
+            valid = valid.expand(b)
+        elif valid.shape[0] != b:
+            valid = torch.full((b,), h, device=device, dtype=torch.long)
+            self._ignore_valid_len = valid
+        return valid
+
+    def _head_steps(self, b: int, h: int, knots: torch.Tensor, device):
+        """(valid length, interpolated steps covered by the first ``knots`` opt knots)."""
+        valid = self._valid_len_for(b, h, device)
+        opt_h = torch.clamp(self._ignore_opt_horizon, min=1)
+        return valid, torch.div(valid * knots + opt_h - 1, opt_h, rounding_mode="floor")
+
+    def set_ignore_near_grasp_collision(
+        self,
+        enable: bool,
+        n_steps: int = 2,
+        at_start: bool = True,
+        opt_horizon: Optional[int] = None,
+    ):
+        """Zero scene-collision weight on grasp and the neighboring knot.
+
+        Dexonomy plans from the grasp pose to retract, so ``at_start=True``
+        zeros the first ``n_steps`` optimization knots. Set ``at_start=False``
+        when the grasp is the trajectory goal instead.
+        """
+        horizon = int(opt_horizon) if opt_horizon is not None else int(self.dynamics_model.horizon)
+        self._ignore_opt_horizon.fill_(max(horizon, 1))
+        n_steps = max(int(n_steps), 0)
+        if enable:
+            self._ignore_head_knots.fill_(n_steps if at_start else 0)
+            self._ignore_tail_knots.fill_(0 if at_start else n_steps)
+        else:
+            self._ignore_head_knots.zero_()
+            self._ignore_tail_knots.zero_()
+
+    def set_collision_valid_len(self, valid_len: Union[torch.Tensor, List[int], int]):
+        """Set per-seed valid interpolated length used to map opt knots to dense steps."""
+        device = self.tensor_args.device
+        if not torch.is_tensor(valid_len):
+            valid_len = torch.as_tensor(valid_len, device=device, dtype=torch.long)
+        else:
+            valid_len = valid_len.detach().to(device=device, dtype=torch.long)
+        valid_len = valid_len.reshape(-1).clamp(min=1)
+        if self._ignore_valid_len is None or self._ignore_valid_len.shape[0] != valid_len.shape[0]:
+            self._ignore_valid_len = valid_len.clone()
+        else:
+            self._ignore_valid_len.copy_(valid_len)
+
+    def _mask_scene_collision(self, coll: torch.Tensor) -> torch.Tensor:
+        """Multiply scene-collision by a CUDA-graph-safe per-timestep weight."""
+        if coll is None:
+            return coll
+        h = coll.shape[1]
+        b = coll.shape[0]
+        device = coll.device
+        valid, n_head = self._head_steps(b, h, self._ignore_head_knots, device)
+        _, n_tail = self._head_steps(b, h, self._ignore_tail_knots, device)
+        t = self._t_idx(h, device).view(1, h)
+        valid_h = valid.view(-1, 1)
+        keep = (t >= n_head.view(-1, 1)) & (t < (valid_h - n_tail.view(-1, 1)))
+        keep = keep | (t >= valid_h)
+        w = keep.to(dtype=coll.dtype)
+        while w.ndim < coll.ndim:
+            w = w.unsqueeze(-1)
+        return coll * w
 
     def cost_fn(self, state: KinematicModelState, action_batch=None, opt_progress=1.0, return_list=False):
         # ee_pos_batch, ee_rot_batch = state_dict["ee_pos_seq"], state_dict["ee_rot_seq"]
@@ -397,7 +518,7 @@ class ArmBase(RolloutBase, ArmBaseConfig):
                     env_query_idx=self._goal_buffer.batch_world_idx,
                     opt_progress=opt_progress,
                 )
-                cost_list.append(coll_cost)
+                cost_list.append(self._mask_scene_collision(coll_cost))
         if return_list:
             return cost_list
         if self.sum_horizon:
@@ -431,6 +552,7 @@ class ArmBase(RolloutBase, ArmBaseConfig):
                     state.robot_spheres, env_query_idx=None,
                     opt_progress=1.0
                 )
+            coll_constraint = self._mask_scene_collision(coll_constraint)
 
             constraint_list.append(coll_constraint)
         if (
@@ -538,7 +660,7 @@ class ArmBase(RolloutBase, ArmBaseConfig):
         q = current_state.position
         if len(q.shape) == 3:
             b, h, _ = q.shape
-            q = q.view(b * h, -1)
+            q = self._override_fk_position(q).reshape(b * h, -1)
 
         (
             ee_pos_seq,

@@ -89,6 +89,20 @@ def jit_lbfgs_update_buffers(
     return s_buffer, y_buffer, rho_buffer, x_0, grad_0
 
 
+# Register counts of the specialized stable LBFGS kernels (cuobjdump, sm_120).
+# Unspecialized history sizes use the generic kernel (~48 registers).
+_LBFGS_STABLE_KERNEL_REGS = {5: 56, 6: 56, 7: 56, 15: 80, 27: 168, 31: 144}
+# Last block size that launched the 80-register kernel on an SM with 65536
+# registers. Larger blocks fail with "too many resources requested for launch".
+_LBFGS_REGISTER_BUDGET = 24 * 32 * 80
+
+
+def _lbfgs_cuda_kernel_fits(d_opt: int, history: int) -> bool:
+    regs = _LBFGS_STABLE_KERNEL_REGS.get(int(history), 48)
+    warps = (int(d_opt) + 31) // 32
+    return warps * 32 * regs <= _LBFGS_REGISTER_BUDGET and int(d_opt) < 1024
+
+
 @dataclass
 class LBFGSOptConfig(NewtonOptConfig):
     history: int = 10
@@ -111,8 +125,12 @@ class LBFGSOpt(NewtonOptBase, LBFGSOptConfig):
             self.d_opt >= 1024
             or self.history > 31
             or ((self.d_opt * self.history + 33) * 4 >= 48000)
+            or not _lbfgs_cuda_kernel_fits(self.d_opt, self.history)
         ):
-            log_info("LBFGS: Not using LBFGS Cuda Kernel as d_opt>1024 or history>15")
+            log_info(
+                "LBFGS: Not using LBFGS Cuda Kernel "
+                f"(d_opt={self.d_opt}, history={self.history})"
+            )
             self.use_cuda_kernel = False
         if self.history > self.d_opt:
             log_info("LBFGS: history >= d_opt, reducing history to d_opt-1")

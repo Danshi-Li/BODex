@@ -695,6 +695,29 @@ class TrajOptSolver(TrajOptSolverConfig):
             ] + self.solver.get_all_rollout_instances()
         return self._rollout_list
 
+    def set_ignore_near_grasp_collision(
+        self,
+        enable: bool,
+        n_steps: int = 2,
+        at_start: bool = True,
+    ):
+        """Zero scene-collision weight on grasp and the neighboring optimization knot."""
+        opt_horizon = int(self.rollout_fn.horizon)
+        for rollout in self.get_all_rollout_instances():
+            if hasattr(rollout, "set_ignore_near_grasp_collision"):
+                rollout.set_ignore_near_grasp_collision(
+                    enable, n_steps=n_steps, at_start=at_start, opt_horizon=opt_horizon
+                )
+
+    def set_near_grasp_hand_override(self, q, dof_mask, n_knots: int):
+        """Check the first ``n_knots`` knots with ``q`` on the ``dof_mask`` joints."""
+        opt_horizon = int(self.rollout_fn.horizon)
+        for rollout in self.get_all_rollout_instances():
+            if hasattr(rollout, "set_near_grasp_hand_override"):
+                rollout.set_near_grasp_hand_override(
+                    q, dof_mask, n_knots, opt_horizon=opt_horizon
+                )
+
     def get_all_kinematics_instances(self) -> List[CudaRobotModel]:
         """Get all kinematics instances used across components in motion generation.
 
@@ -1344,6 +1367,8 @@ class TrajOptSolver(TrajOptSolverConfig):
                         buffer_change = False
                     else:
                         self.interpolate_rollout.break_cuda_graph()
+                if hasattr(self.interpolate_rollout, "set_collision_valid_len"):
+                    self.interpolate_rollout.set_collision_valid_len(last_tstep)
                 if self.use_cuda_graph_metrics and not buffer_change:
                     metrics = self.interpolate_rollout.get_metrics_cuda_graph(interpolated_trajs)
                 else:

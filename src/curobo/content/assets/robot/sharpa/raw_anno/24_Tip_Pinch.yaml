@@ -1,0 +1,31 @@
+qpos: [1.02, -0.175, 0.551, 0, 0.628,
+       0.594, -0.08, 0.707, 0.691,
+       0.41, 0, 0.724, 0.74,
+       0.279, 0, 0.829, 0.796,
+       0, 0.436, 0, 0.689, 0.677,]
+
+
+
+contact:
+       right_thumb_DP: [0.083627, 0.041495, 0.114404, -0.522951, -0.463185, 0.715529]
+      #  right_thumb_PP: []
+      #  right_thumb_MC: []
+
+       right_index_DP: [0.079802, 0.038343, 0.131666, 0.464199, 0.290318, -0.836800]
+      #  right_index_MP: []
+      #  right_index_PP: []
+
+      #  right_middle_DP: []
+      #  right_middle_MP: []
+      #  right_middle_PP: []
+
+      #  right_ring_DP: []
+      #  right_ring_MP: []
+      #  right_ring_PP: []
+
+      #  right_pinky_DP: []
+      #  right_pinky_MP: []
+      #  right_pinky_PP: []
+
+      #  right_pinky_MC: []
+      #  right_hand_C_MC: []

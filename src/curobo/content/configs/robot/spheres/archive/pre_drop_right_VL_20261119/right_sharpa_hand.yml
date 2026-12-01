@@ -1,0 +1,284 @@
+robot_cfg:
+  robot_color:
+  - 0.79216
+  - 0.81961
+  - 0.93333
+  - 1.0
+  kinematics:
+    grad_group_names:
+    - - right_thumb_CMC_FE
+      - right_thumb_CMC_AA
+      - right_thumb_MCP_FE
+      - right_thumb_MCP_AA
+      - right_thumb_IP
+    - - right_index_MCP_FE
+      - right_index_MCP_AA
+      - right_index_PIP
+      - right_index_DIP
+    - - right_middle_MCP_FE
+      - right_middle_MCP_AA
+      - right_middle_PIP
+      - right_middle_DIP
+    - - right_ring_MCP_FE
+      - right_ring_MCP_AA
+      - right_ring_PIP
+      - right_ring_DIP
+    - - right_pinky_CMC
+      - right_pinky_MCP_FE
+      - right_pinky_MCP_AA
+      - right_pinky_PIP
+      - right_pinky_DIP
+    use_root_pose: true
+    hand_pose_transfer_path: hand_pose_transfer/right_sharpa_hand.yml
+    usd_path: robot/sharpa/right_sharpa_wave.usda
+    usd_robot_root: /robot
+    isaac_usd_path: ''
+    usd_flip_joints: {}
+    usd_flip_joint_limits: []
+    urdf_path: robot/sharpa/right_sharpa_wave.urdf
+    asset_root_path: robot/sharpa
+    base_link: right_hand_C_MC
+    ee_link: right_hand_C_MC
+    link_names:
+    - right_thumb_DP
+    - right_index_DP
+    - right_middle_DP
+    - right_ring_DP
+    - right_pinky_DP
+    lock_joints: null
+    extra_links: null
+    collision_link_names:
+    - right_hand_C_MC
+    - right_thumb_MC
+    - right_thumb_PP
+    - right_thumb_DP
+    - right_thumb_elastomer
+    - right_index_MCP_VL
+    - right_index_PP
+    - right_index_MP
+    - right_index_DP
+    - right_index_elastomer
+    - right_middle_MCP_VL
+    - right_middle_PP
+    - right_middle_MP
+    - right_middle_DP
+    - right_middle_elastomer
+    - right_ring_MCP_VL
+    - right_ring_PP
+    - right_ring_MP
+    - right_ring_DP
+    - right_ring_elastomer
+    - right_pinky_MC
+    - right_pinky_MCP_VL
+    - right_pinky_PP
+    - right_pinky_MP
+    - right_pinky_DP
+    - right_pinky_elastomer
+    collision_spheres: spheres/right_sharpa_hand.yml
+    collision_sphere_buffer: 0.0
+    extra_collision_spheres: {}
+    self_collision_ignore:
+      right_hand_C_MC:
+      - right_thumb_MC
+      - right_index_MCP_VL
+      - right_middle_MCP_VL
+      - right_ring_MCP_VL
+      - right_pinky_MC
+      right_thumb_MC:
+      - right_hand_C_MC
+      - right_thumb_PP
+      right_thumb_PP:
+      - right_thumb_MC
+      - right_thumb_DP
+      right_thumb_DP:
+      - right_thumb_PP
+      - right_thumb_elastomer
+      right_thumb_elastomer:
+      - right_thumb_DP
+      right_index_MCP_VL:
+      - right_hand_C_MC
+      - right_index_PP
+      right_index_PP:
+      - right_index_MCP_VL
+      - right_index_MP
+      right_index_MP:
+      - right_index_PP
+      - right_index_DP
+      right_index_DP:
+      - right_index_MP
+      - right_index_elastomer
+      right_index_elastomer:
+      - right_index_DP
+      right_middle_MCP_VL:
+      - right_hand_C_MC
+      - right_middle_PP
+      right_middle_PP:
+      - right_middle_MCP_VL
+      - right_middle_MP
+      right_middle_MP:
+      - right_middle_PP
+      - right_middle_DP
+      right_middle_DP:
+      - right_middle_MP
+      - right_middle_elastomer
+      right_middle_elastomer:
+      - right_middle_DP
+      right_ring_MCP_VL:
+      - right_hand_C_MC
+      - right_ring_PP
+      right_ring_PP:
+      - right_ring_MCP_VL
+      - right_ring_MP
+      right_ring_MP:
+      - right_ring_PP
+      - right_ring_DP
+      right_ring_DP:
+      - right_ring_MP
+      - right_ring_elastomer
+      right_ring_elastomer:
+      - right_ring_DP
+      right_pinky_MC:
+      - right_hand_C_MC
+      - right_pinky_MCP_VL
+      right_pinky_MCP_VL:
+      - right_pinky_MC
+      - right_pinky_PP
+      right_pinky_PP:
+      - right_pinky_MCP_VL
+      - right_pinky_MP
+      right_pinky_MP:
+      - right_pinky_PP
+      - right_pinky_DP
+      right_pinky_DP:
+      - right_pinky_MP
+      - right_pinky_elastomer
+      right_pinky_elastomer:
+      - right_pinky_DP
+    self_collision_buffer:
+      right_hand_C_MC: -0.004
+      right_thumb_MC: -0.004
+      right_thumb_PP: -0.004
+      right_thumb_DP: -0.003
+      right_thumb_elastomer: -0.004
+      right_index_MCP_VL: -0.004
+      right_index_PP: -0.004
+      right_index_MP: -0.004
+      right_index_DP: -0.003
+      right_index_elastomer: -0.004
+      right_middle_MCP_VL: -0.004
+      right_middle_PP: -0.004
+      right_middle_MP: -0.004
+      right_middle_DP: -0.003
+      right_middle_elastomer: -0.004
+      right_ring_MCP_VL: -0.004
+      right_ring_PP: -0.004
+      right_ring_MP: -0.004
+      right_ring_DP: -0.003
+      right_ring_elastomer: -0.004
+      right_pinky_MC: -0.004
+      right_pinky_MCP_VL: -0.004
+      right_pinky_PP: -0.004
+      right_pinky_MP: -0.004
+      right_pinky_DP: -0.003
+      right_pinky_elastomer: -0.004
+    use_global_cumul: true
+    mesh_link_names:
+    - right_hand_C_MC
+    - right_thumb_MC
+    - right_thumb_PP
+    - right_thumb_DP
+    - right_thumb_elastomer
+    - right_index_MCP_VL
+    - right_index_PP
+    - right_index_MP
+    - right_index_DP
+    - right_index_elastomer
+    - right_middle_MCP_VL
+    - right_middle_PP
+    - right_middle_MP
+    - right_middle_DP
+    - right_middle_elastomer
+    - right_ring_MCP_VL
+    - right_ring_PP
+    - right_ring_MP
+    - right_ring_DP
+    - right_ring_elastomer
+    - right_pinky_MC
+    - right_pinky_MCP_VL
+    - right_pinky_PP
+    - right_pinky_MP
+    - right_pinky_DP
+    - right_pinky_elastomer
+    cspace:
+      joint_names:
+      - right_thumb_CMC_FE
+      - right_thumb_CMC_AA
+      - right_thumb_MCP_FE
+      - right_thumb_MCP_AA
+      - right_thumb_IP
+      - right_index_MCP_FE
+      - right_index_MCP_AA
+      - right_index_PIP
+      - right_index_DIP
+      - right_middle_MCP_FE
+      - right_middle_MCP_AA
+      - right_middle_PIP
+      - right_middle_DIP
+      - right_ring_MCP_FE
+      - right_ring_MCP_AA
+      - right_ring_PIP
+      - right_ring_DIP
+      - right_pinky_CMC
+      - right_pinky_MCP_FE
+      - right_pinky_MCP_AA
+      - right_pinky_PIP
+      - right_pinky_DIP
+      retract_config:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      null_space_weight: &id001
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      cspace_distance_weight: *id001
+      max_jerk: 500.0
+      max_acceleration: 15.0

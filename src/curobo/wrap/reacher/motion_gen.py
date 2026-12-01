@@ -163,6 +163,11 @@ class MotionGenConfig:
     #: tried again until :attr:`MotionGenPlanConfig.finetune_attempts`.
     optimize_dt: bool = True
 
+    #: Zero scene-collision weight on the grasp knot and its neighbor. Dexonomy
+    #: plans from grasp to retract, so this masks the first two optimization
+    #: steps. Default is off.
+    ignore_near_grasp_collision: bool = False
+
     @staticmethod
     def load_from_robot_config(
         robot_cfg: Union[Union[str, Dict], RobotConfig],
@@ -247,6 +252,7 @@ class MotionGenConfig:
         use_cuda_graph_trajopt_metrics: bool = False,
         trajopt_fix_terminal_action: bool = True,
         trajopt_js_fix_terminal_action: bool = True,
+        ignore_near_grasp_collision: bool = False,
     ):
         """Create a motion generation configuration from robot and world configuration.
 
@@ -912,6 +918,7 @@ class MotionGenConfig:
             finetune_dt_scale=finetune_dt_scale,
             use_cuda_graph=use_cuda_graph,
             optimize_dt=optimize_dt,
+            ignore_near_grasp_collision=ignore_near_grasp_collision,
         )
 
 
@@ -1028,6 +1035,11 @@ class MotionGenPlanConfig:
     #: check for joint limits, self-collision, and collision with the world.
     check_start_validity: bool = True
 
+    #: Zero scene-collision weight on the grasp knot and its neighbor. Dexonomy
+    #: plans from grasp to retract, so this masks the first two optimization
+    #: steps and the matching interpolated prefix. Default is off.
+    ignore_near_grasp_collision: bool = False
+
     #: Finetune dt scale for joint space planning.
     finetune_js_dt_scale: Optional[float] = 1.1
 
@@ -1064,6 +1076,8 @@ class MotionGenPlanConfig:
             finetune_attempts=self.finetune_attempts,
             time_dilation_factor=self.time_dilation_factor,
             finetune_js_dt_scale=self.finetune_js_dt_scale,
+            check_start_validity=self.check_start_validity,
+            ignore_near_grasp_collision=self.ignore_near_grasp_collision,
         )
 
 
@@ -1461,6 +1475,59 @@ class MotionGen(MotionGenConfig):
         self._pose_rollout_list = None
         self._kin_list = None
         self.update_batch_size(seeds=self.trajopt_seeds)
+        if self.ignore_near_grasp_collision:
+            self.set_ignore_near_grasp_collision(True)
+
+    def set_ignore_near_grasp_collision(
+        self,
+        enable: bool,
+        n_steps: int = 2,
+        at_start: bool = True,
+    ):
+        """Zero scene-collision weight on grasp and the neighboring optimization knot."""
+        for solver in (
+            self.trajopt_solver,
+            self.js_trajopt_solver,
+            self.finetune_trajopt_solver,
+            self.finetune_js_trajopt_solver,
+        ):
+            solver.set_ignore_near_grasp_collision(
+                enable, n_steps=n_steps, at_start=at_start
+            )
+
+    def set_near_grasp_hand_override(
+        self,
+        q: Optional[torch.Tensor] = None,
+        dof_mask: Optional[torch.Tensor] = None,
+        n_knots: int = 0,
+    ):
+        """Collision-check the first ``n_knots`` TrajOpt knots (and the start state)
+        with ``q`` on the ``dof_mask`` joints, e.g. a pregrasp hand near the grasp.
+
+        The planned joint values are not changed. ``n_knots <= 0`` disables it.
+        """
+        for solver in (
+            self.trajopt_solver,
+            self.js_trajopt_solver,
+            self.finetune_trajopt_solver,
+            self.finetune_js_trajopt_solver,
+        ):
+            solver.set_near_grasp_hand_override(q, dof_mask, n_knots)
+        if q is None or dof_mask is None or int(n_knots) <= 0:
+            self._near_grasp_hand_override = None
+        else:
+            self._near_grasp_hand_override = (
+                self.tensor_args.to_device(q).reshape(-1),
+                dof_mask.to(device=self.tensor_args.device, dtype=torch.bool).reshape(-1),
+            )
+
+    def _start_state_for_check(self, start_state: JointState) -> JointState:
+        override = getattr(self, "_near_grasp_hand_override", None)
+        if override is None:
+            return start_state
+        q, mask = override
+        position = torch.where(mask, q.to(start_state.position), start_state.position)
+        return JointState.from_position(position, joint_names=start_state.joint_names)
 
     def update_batch_size(self, seeds=10, batch=1):
         """Update the batch size for motion generation.
@@ -2114,8 +2181,12 @@ class MotionGen(MotionGenConfig):
         )
         force_graph = plan_config.enable_graph
         valid_query = True
+        self.set_ignore_near_grasp_collision(bool(plan_config.ignore_near_grasp_collision))
         if plan_config.check_start_validity:
-            valid_query, status = self.check_start_state(start_state)
+            valid_query, status = self.check_start_state(
+                self._start_state_for_check(start_state),
+                ignore_world_collision=bool(plan_config.ignore_near_grasp_collision),
+            )
             if not valid_query:
                 result = MotionGenResult(
                     success=torch.as_tensor([False], device=self.tensor_args.device),
@@ -2732,12 +2803,14 @@ class MotionGen(MotionGenConfig):
         self.kinematics.update_kinematics_config(robot_cfg.kinematics.kinematics_config)
 
     def check_start_state(
-        self, start_state: JointState
+        self, start_state: JointState, ignore_world_collision: bool = False
     ) -> Tuple[bool, Union[None, MotionGenStatus]]:
         """Check if the start state is valid for motion generation.
 
         Args:
             start_state: Start joint state of the robot.
+            ignore_world_collision: Skip world-collision on the start state. Used
+                when the start is a grasp in contact with the object.
 
         Returns:
             Tuple[bool, MotionGenStatus]: Tuple containing True if the start state is valid and
@@ -2751,11 +2824,20 @@ class MotionGen(MotionGenConfig):
         if len(joint_position.shape) > 2:
             log_error("joint_position should be of shape (batch, dof)")
         joint_position = joint_position.unsqueeze(1)
+        skipped_world = False
+        if (
+            ignore_world_collision
+            and self.rollout_fn.primitive_collision_constraint.enabled
+        ):
+            self.rollout_fn.primitive_collision_constraint.disable_cost()
+            skipped_world = True
         metrics = self.rollout_fn.rollout_constraint(
             joint_position,
             use_batch_env=False,
         )
         valid_query = metrics.feasible.squeeze(1).item()
+        if skipped_world:
+            self.rollout_fn.primitive_collision_constraint.enable_cost()
         status = None
         if not valid_query:
             self.rollout_fn.primitive_collision_constraint.disable_cost()
@@ -3016,8 +3098,12 @@ class MotionGen(MotionGenConfig):
         start_time = time.time()
         valid_query = True
         plan_config = plan_config.clone()
+        self.set_ignore_near_grasp_collision(bool(plan_config.ignore_near_grasp_collision))
         if plan_config.check_start_validity:
-            valid_query, status = self.check_start_state(start_state)
+            valid_query, status = self.check_start_state(
+                self._start_state_for_check(start_state),
+                ignore_world_collision=bool(plan_config.ignore_near_grasp_collision),
+            )
             if not valid_query:
                 result = MotionGenResult(
                     success=torch.as_tensor([False], device=self.tensor_args.device),

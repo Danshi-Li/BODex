@@ -1,0 +1,39 @@
+world:
+  type: dexonomy
+  template_path: unused.npy
+  start: null
+  end: null
+robot_file: right_sharpa_hand.yml
+robot_file_with_arm: g3_sharpa.yml
+arm_dof: 7
+exp_name: astra
+mogen_init:
+- -1.3119133710861206
+- 1.4261468648910522
+- 0.5511784553527832
+- -2.0707528591156006
+- 0.025958281010389328
+- -0.28675931692123413
+- 0.0324997752904892
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0

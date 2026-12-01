@@ -1,0 +1,38 @@
+world:
+  type: dexonomy
+  template_path: /mnt/chenjiayi/danshi/code/Dexonomy-private/output/sharpa/grasp_data/**/*.npy
+  start: null
+  end: null
+robot_file: right_sharpa_hand.yml
+robot_file_with_arm: ur10e_sharpa.yml
+arm_dof: 6
+exp_name: debug
+mogen_init:
+- 0.4227
+- -1.5991
+- -1.8872
+- -3.0432
+- -0.9848
+- 3.2433
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0

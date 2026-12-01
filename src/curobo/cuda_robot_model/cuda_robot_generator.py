@@ -102,6 +102,11 @@ class CudaRobotGeneratorConfig:
     #: direction (i.e., not necessary to mention "link1" in ignore list for "link2").
     self_collision_ignore: Optional[Dict[str, List[str]]] = None
 
+    #: Skip self collision between links that no active joint separates (their spheres keep a
+    #: constant distance). A single sphere can also opt out of self collision with
+    #: ``self_collision: false`` in its collision_spheres entry.
+    self_collision_skip_rigid: bool = False
+
     #: Debugging information to pass to kinematics module.
     debug: Optional[Dict[str, Any]] = None
 
@@ -366,6 +371,7 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
                 extra_links=self.extra_links,
                 load_meshes=self.load_meshes,
             )
+        other_links += self._get_fixed_collision_links(other_links)
         if self.lock_joints is None:
             self._build_kinematics(self.base_link, self.ee_link, other_links, self.link_names)
         else:
@@ -831,6 +837,7 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
         debug_coll_link_name = []
         # we store as [n_link, 7]
         link_sphere_idx_map = []
+        no_self_collision = []
         cpu_tensor_args = self.tensor_args.cpu()
         self_collision_buffer = self.self_collision_buffer.copy()
         with profiler.record_function("robot_generator/build_collision_spheres"):
@@ -864,6 +871,9 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
                         tensor=link_spheres[i, :],
                     )
                     link_sphere_idx_map.append(l_idx)
+                    no_self_collision.append(
+                        not collision_spheres[j][i].get("self_collision", True)
+                    )
                 coll_link_spheres.append(link_spheres)
                 self.total_spheres += n_spheres
         # log_warn(f'Used collision links: {debug_coll_link_name}')
@@ -884,6 +894,7 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
         self.self_collision_offset = torch.zeros(
             (self.total_spheres), dtype=cpu_tensor_args.dtype, device=cpu_tensor_args.device
         )
+        rigid_key = self._rigid_group_keys() if self.self_collision_skip_rigid else {}
         with profiler.record_function("robot_generator/self_collision_distance"):
             # iterate through each link:
             for j_idx, j in enumerate(collision_link_names):
@@ -902,6 +913,8 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
                 self.self_collision_offset[link1_spheres_idx] = c1
                 for _, i_name in enumerate(collision_link_names):
                     if i_name == j or i_name in ignore_links or i_name not in self._name_to_idx_map:
+                        continue
+                    if j in rigid_key and rigid_key.get(i_name) == rigid_key[j]:
                         continue
                     if i_name not in collision_link_names:
                         log_error("Self Collision Link name not found in collision_link_names")
@@ -928,6 +941,9 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
                         if self.link_names.index(j) < self.link_names.index(i_name) and j not in another_ignore_links:
                             self.self_collision_link_mask[self.link_names.index(j), self.link_names.index(i_name)] = 1
 
+        no_self = torch.as_tensor(no_self_collision, dtype=torch.bool)
+        self_collision_distance[no_self, :] = -torch.inf
+        self_collision_distance[:, no_self] = -torch.inf
         self_collision_distance = self_collision_distance.to(device=self.tensor_args.device)
         with profiler.record_function("robot_generator/self_collision_min"):
             d_mat = self_collision_distance
@@ -951,7 +967,7 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
         if not valid_data:
             use_experimental_kernel = False
             log_warn(
-                "Self Collision checks are greater than 32 * 512, using slower kernel."
+                "Self Collision checks are greater than 1024 * 128, using slower kernel."
                 + " Number of spheres: "
                 + str(self_collision_distance.shape[0])
             )
@@ -991,8 +1007,9 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
 
         """
         coll_cpu = collision_threshold.cpu()
-        max_checks_per_thread = 512
-        thread_loc = torch.zeros((2 * 32 * max_checks_per_thread), dtype=torch.int16) - 1
+        # One CUDA block per batch (<= 1024 threads) x up to 128 checks per thread.
+        max_checks_per_thread = 128
+        thread_loc = torch.zeros((2 * 1024 * max_checks_per_thread), dtype=torch.int16) - 1
         n_spheres = coll_cpu.shape[0]
         sl_idx = 0
         skip_count = 0
@@ -1008,7 +1025,7 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
                     valid_data = False
                     log_warn(
                         "Self Collision checks are greater than "
-                        + str(32 * max_checks_per_thread)
+                        + str(1024 * max_checks_per_thread)
                         + ", using slower kernel"
                     )
                     break
@@ -1024,27 +1041,19 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
         log_info("Self Collision count: " + str(sl_idx / (2)))
         log_info("Self Collision per thread: " + str(sl_idx / (2 * 1024)))
 
+        # Thread cap per checks-per-thread template: the 32/64 kernels use 79/155
+        # registers per thread (sm_120), so larger blocks exceed the 64K register
+        # file and fail with "too many resources requested for launch".
+        thread_cap = {1: 1024, 2: 1024, 4: 1024, 8: 1024, 32: 768, 64: 384, 128: 1024}
+        n_checks = sl_idx / 2
         max_checks_per_thread = 512
-        val = sl_idx / (2 * 1024)
-        if val < 1:
-            max_checks_per_thread = 1
-        elif val < 2:
-            max_checks_per_thread = 2
-        elif val < 4:
-            max_checks_per_thread = 4
-        elif val < 8:
-            max_checks_per_thread = 8
-        elif val < 32:
-            max_checks_per_thread = 32
-        elif val < 64:
-            max_checks_per_thread = 64
-        elif val < 128:
-            max_checks_per_thread = 128
-        elif val < 512:
-            max_checks_per_thread = 512
-        else:
+        for ndpt, cap in thread_cap.items():
+            if n_checks <= ndpt * cap:
+                max_checks_per_thread = ndpt
+                break
+        if max_checks_per_thread == 512:
             log_error(
-                "Self Collision not supported as checks are greater than 32 * 512, \
+                "Self Collision not supported as checks are greater than 1024 * 128, \
                       reduce number of spheres used to approximate the robot."
             )
 
@@ -1058,6 +1067,49 @@ class CudaRobotGenerator(CudaRobotGeneratorConfig):
             valid_data,
             max_checks_per_thread,
         )
+
+    def _rigid_group_keys(self) -> Dict[str, frozenset]:
+        """Link name -> set of controlled joints between the base and that link.
+
+        Two links with the same set are rigidly attached to each other.
+        """
+        keys = {}
+        for idx, body in enumerate(self._bodies):
+            joints, i = set(), idx
+            while i > 0:
+                if i in self._controlled_links:
+                    joints.add(self._bodies[i].joint_name)
+                i = self._name_to_idx_map[self._bodies[i].parent_link_name]
+            keys[body.link_name] = frozenset(joints)
+        return keys
+
+    def _get_fixed_collision_links(self, other_links: List[str]) -> List[str]:
+        """Collision links attached to the kinematic tree only through fixed joints.
+
+        Collision links are not added to the tree by default (see NOTE in initialize_tensors), so
+        their spheres are skipped. Links such as fingertip pads hang off a tree link by fixed
+        joints and add no DOF, so they are kept.
+        """
+        tree_links = set()
+        for i in other_links:
+            if i not in self.extra_links:
+                tree_links.update(self._kinematics_parser.get_chain(self.base_link, i))
+        fixed_links = []
+        for i in self.collision_link_names:
+            if i in tree_links or i in other_links or i in self.extra_links:
+                continue
+            link = i
+            while link not in tree_links:
+                try:
+                    params = self._kinematics_parser.get_link_parameters(link)
+                except KeyError:
+                    break
+                if params.joint_type != JointType.FIXED or params.parent_link_name is None:
+                    break
+                link = params.parent_link_name
+            else:
+                fixed_links.append(i)
+        return fixed_links
 
     @profiler.record_function("robot_generator/add_body_to_tree")
     def _add_body_to_tree(self, link_name: str, base=False):

@@ -1,0 +1,482 @@
+robot_cfg:
+  kinematics:
+    use_root_pose: false
+    hand_pose_transfer_path: hand_pose_transfer/right_sharpa_hand.yml
+    grad_group_names:
+    - - right_arm_joint1
+      - right_arm_joint2
+      - right_arm_joint3
+      - right_arm_joint4
+      - right_arm_joint5
+      - right_arm_joint6
+      - right_arm_joint7
+    - - right_thumb_CMC_FE
+      - right_thumb_CMC_AA
+      - right_thumb_MCP_FE
+      - right_thumb_MCP_AA
+      - right_thumb_IP
+      - right_index_MCP_FE
+      - right_index_MCP_AA
+      - right_index_PIP
+      - right_index_DIP
+      - right_middle_MCP_FE
+      - right_middle_MCP_AA
+      - right_middle_PIP
+      - right_middle_DIP
+      - right_ring_MCP_FE
+      - right_ring_MCP_AA
+      - right_ring_PIP
+      - right_ring_DIP
+      - right_pinky_CMC
+      - right_pinky_MCP_FE
+      - right_pinky_MCP_AA
+      - right_pinky_PIP
+      - right_pinky_DIP
+    usd_path: null
+    usd_robot_root: /robot
+    isaac_usd_path: ''
+    usd_flip_joints: {}
+    usd_flip_joint_limits: []
+    urdf_path: robot/g3_sharpa/g3_right_sharpa.urdf
+    asset_root_path: robot/g3_sharpa
+    base_link: base_link
+    ee_link: right_hand_C_MC
+    link_names:
+    - right_thumb_DP
+    - right_index_DP
+    - right_middle_DP
+    - right_ring_DP
+    - right_pinky_DP
+    lock_joints: null
+    extra_links: null
+    collision_link_names:
+    - omni_chassis_base_link
+    - leg_link1
+    - leg_link2
+    - leg_link3
+    - leg_link4
+    - torso_base_link
+    - head_link2
+    - left_arm_base_link
+    - left_arm_link1
+    - left_arm_link2
+    - left_arm_link3
+    - left_arm_link4
+    - left_arm_link5
+    - left_arm_link6
+    - left_arm_link7
+    - left_arm_camera
+    - left_hand_C_MC
+    - left_thumb_CMC_VL
+    - left_thumb_MC
+    - left_thumb_PP
+    - left_thumb_DP
+    - left_thumb_elastomer
+    - left_index_PP
+    - left_index_MP
+    - left_index_DP
+    - left_index_elastomer
+    - left_middle_PP
+    - left_middle_MP
+    - left_middle_DP
+    - left_middle_elastomer
+    - left_ring_PP
+    - left_ring_MP
+    - left_ring_DP
+    - left_ring_elastomer
+    - left_pinky_MC
+    - left_pinky_PP
+    - left_pinky_MP
+    - left_pinky_DP
+    - left_pinky_elastomer
+    - right_arm_base_link
+    - right_arm_link1
+    - right_arm_link2
+    - right_arm_link3
+    - right_arm_link4
+    - right_arm_link5
+    - right_arm_link6
+    - right_arm_link7
+    - right_arm_camera
+    - right_hand_C_MC
+    - right_thumb_CMC_VL
+    - right_thumb_MC
+    - right_thumb_PP
+    - right_thumb_DP
+    - right_thumb_elastomer
+    - right_index_PP
+    - right_index_MP
+    - right_index_DP
+    - right_index_elastomer
+    - right_middle_PP
+    - right_middle_MP
+    - right_middle_DP
+    - right_middle_elastomer
+    - right_ring_PP
+    - right_ring_MP
+    - right_ring_DP
+    - right_ring_elastomer
+    - right_pinky_MC
+    - right_pinky_PP
+    - right_pinky_MP
+    - right_pinky_DP
+    - right_pinky_elastomer
+    collision_spheres: spheres/g3_sharpa_fps128.yml
+    collision_sphere_buffer: 0.0
+    extra_collision_spheres: {}
+    self_collision_ignore:
+      right_arm_link1:
+      - right_arm_base_link
+      - right_arm_link2
+      right_arm_base_link:
+      - right_arm_link1
+      right_arm_link2:
+      - right_arm_link1
+      - right_arm_link3
+      right_arm_link3:
+      - right_arm_link2
+      - right_arm_link4
+      right_arm_link4:
+      - right_arm_link3
+      - right_arm_link5
+      right_arm_link5:
+      - right_arm_link4
+      - right_arm_link6
+      right_arm_link6:
+      - right_arm_link5
+      - right_arm_link7
+      right_arm_link7:
+      - right_arm_link6
+      right_thumb_CMC_VL:
+      - right_hand_C_MC
+      - right_thumb_MC
+      right_hand_C_MC:
+      - right_thumb_CMC_VL
+      - right_pinky_MC
+      - right_index_PP
+      - right_middle_PP
+      - right_ring_PP
+      right_thumb_MC:
+      - right_thumb_CMC_VL
+      right_thumb_DP:
+      - right_thumb_PP
+      right_thumb_PP:
+      - right_thumb_DP
+      right_index_PP:
+      - right_index_MP
+      - right_hand_C_MC
+      right_index_MP:
+      - right_index_PP
+      - right_index_DP
+      right_index_DP:
+      - right_index_MP
+      right_middle_PP:
+      - right_middle_MP
+      - right_hand_C_MC
+      right_middle_MP:
+      - right_middle_PP
+      - right_middle_DP
+      right_middle_DP:
+      - right_middle_MP
+      right_ring_PP:
+      - right_ring_MP
+      - right_hand_C_MC
+      right_ring_MP:
+      - right_ring_PP
+      - right_ring_DP
+      right_ring_DP:
+      - right_ring_MP
+      right_pinky_MC:
+      - right_hand_C_MC
+      - right_pinky_PP
+      right_pinky_PP:
+      - right_pinky_MP
+      - right_pinky_MC
+      right_pinky_MP:
+      - right_pinky_PP
+      - right_pinky_DP
+      right_pinky_DP:
+      - right_pinky_MP
+      left_thumb_MC: []
+      left_thumb_PP: []
+      left_index_PP:
+      - left_hand_C_MC
+      left_hand_C_MC:
+      - left_index_PP
+      - left_middle_PP
+      - left_ring_PP
+      left_middle_PP:
+      - left_hand_C_MC
+      left_ring_PP:
+      - left_hand_C_MC
+      left_pinky_PP:
+      - left_pinky_MC
+      left_pinky_MC:
+      - left_pinky_PP
+    self_collision_buffer:
+      omni_chassis_base_link: 0.0
+      leg_link1: 0.0
+      leg_link2: 0.0
+      leg_link3: 0.0
+      leg_link4: 0.0
+      torso_base_link: 0.0
+      head_link2: 0.0
+      left_arm_base_link: 0.0
+      left_arm_link1: 0.0
+      left_arm_link2: 0.0
+      left_arm_link3: 0.0
+      left_arm_link4: 0.0
+      left_arm_link5: 0.0
+      left_arm_link6: 0.0
+      left_arm_link7: 0.0
+      left_arm_camera: 0.0
+      left_hand_C_MC: -0.004
+      left_thumb_CMC_VL: -0.004
+      left_thumb_MC: -0.004
+      left_thumb_PP: -0.004
+      left_thumb_DP: -0.004
+      left_thumb_elastomer: -0.004
+      left_index_PP: -0.004
+      left_index_MP: -0.004
+      left_index_DP: -0.004
+      left_index_elastomer: -0.004
+      left_middle_PP: -0.004
+      left_middle_MP: -0.004
+      left_middle_DP: -0.004
+      left_middle_elastomer: -0.004
+      left_ring_PP: -0.004
+      left_ring_MP: -0.004
+      left_ring_DP: -0.004
+      left_ring_elastomer: -0.004
+      left_pinky_MC: -0.004
+      left_pinky_PP: -0.004
+      left_pinky_MP: -0.004
+      left_pinky_DP: -0.004
+      left_pinky_elastomer: -0.004
+      right_arm_base_link: 0.0
+      right_arm_link1: 0.0
+      right_arm_link2: 0.0
+      right_arm_link3: 0.0
+      right_arm_link4: 0.0
+      right_arm_link5: 0.0
+      right_arm_link6: 0.0
+      right_arm_link7: 0.0
+      right_arm_camera: 0.0
+      right_hand_C_MC: -0.004
+      right_thumb_CMC_VL: -0.004
+      right_thumb_MC: -0.004
+      right_thumb_PP: -0.004
+      right_thumb_DP: -0.004
+      right_thumb_elastomer: -0.004
+      right_index_PP: -0.004
+      right_index_MP: -0.004
+      right_index_DP: -0.004
+      right_index_elastomer: -0.004
+      right_middle_PP: -0.004
+      right_middle_MP: -0.004
+      right_middle_DP: -0.004
+      right_middle_elastomer: -0.004
+      right_ring_PP: -0.004
+      right_ring_MP: -0.004
+      right_ring_DP: -0.004
+      right_ring_elastomer: -0.004
+      right_pinky_MC: -0.004
+      right_pinky_PP: -0.004
+      right_pinky_MP: -0.004
+      right_pinky_DP: -0.004
+      right_pinky_elastomer: -0.004
+    cspace:
+      joint_names:
+      - right_arm_joint1
+      - right_arm_joint2
+      - right_arm_joint3
+      - right_arm_joint4
+      - right_arm_joint5
+      - right_arm_joint6
+      - right_arm_joint7
+      - right_thumb_CMC_FE
+      - right_thumb_CMC_AA
+      - right_thumb_MCP_FE
+      - right_thumb_MCP_AA
+      - right_thumb_IP
+      - right_index_MCP_FE
+      - right_index_MCP_AA
+      - right_index_PIP
+      - right_index_DIP
+      - right_middle_MCP_FE
+      - right_middle_MCP_AA
+      - right_middle_PIP
+      - right_middle_DIP
+      - right_ring_MCP_FE
+      - right_ring_MCP_AA
+      - right_ring_PIP
+      - right_ring_DIP
+      - right_pinky_CMC
+      - right_pinky_MCP_FE
+      - right_pinky_MCP_AA
+      - right_pinky_PIP
+      - right_pinky_DIP
+      retract_config:
+      - -1.3119133710861206
+      - 1.4261468648910522
+      - 0.5511784553527832
+      - -2.0707528591156006
+      - 0.025958281010389328
+      - -0.28675931692123413
+      - 0.0324997752904892
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      null_space_weight:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      cspace_distance_weight:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      max_jerk: 500.0
+      max_acceleration: 15.0
+    mesh_link_names:
+    - omni_chassis_base_link
+    - leg_link1
+    - leg_link2
+    - leg_link3
+    - leg_link4
+    - torso_base_link
+    - head_link2
+    - left_arm_base_link
+    - left_arm_link1
+    - left_arm_link2
+    - left_arm_link3
+    - left_arm_link4
+    - left_arm_link5
+    - left_arm_link6
+    - left_arm_link7
+    - left_arm_camera
+    - left_hand_C_MC
+    - left_thumb_CMC_VL
+    - left_thumb_MC
+    - left_thumb_PP
+    - left_thumb_DP
+    - left_thumb_elastomer
+    - left_index_PP
+    - left_index_MP
+    - left_index_DP
+    - left_index_elastomer
+    - left_middle_PP
+    - left_middle_MP
+    - left_middle_DP
+    - left_middle_elastomer
+    - left_ring_PP
+    - left_ring_MP
+    - left_ring_DP
+    - left_ring_elastomer
+    - left_pinky_MC
+    - left_pinky_PP
+    - left_pinky_MP
+    - left_pinky_DP
+    - left_pinky_elastomer
+    - right_arm_base_link
+    - right_arm_link1
+    - right_arm_link2
+    - right_arm_link3
+    - right_arm_link4
+    - right_arm_link5
+    - right_arm_link6
+    - right_arm_link7
+    - right_arm_camera
+    - right_hand_C_MC
+    - right_thumb_CMC_VL
+    - right_thumb_MC
+    - right_thumb_PP
+    - right_thumb_DP
+    - right_thumb_elastomer
+    - right_index_PP
+    - right_index_MP
+    - right_index_DP
+    - right_index_elastomer
+    - right_middle_PP
+    - right_middle_MP
+    - right_middle_DP
+    - right_middle_elastomer
+    - right_ring_PP
+    - right_ring_MP
+    - right_ring_DP
+    - right_ring_elastomer
+    - right_pinky_MC
+    - right_pinky_PP
+    - right_pinky_MP
+    - right_pinky_DP
+    - right_pinky_elastomer

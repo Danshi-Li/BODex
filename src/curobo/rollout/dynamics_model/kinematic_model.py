@@ -189,6 +189,9 @@ class KinematicModel(KinematicModelConfig):
         self.use_root_pose = self.robot_model.use_root_pose
         self.grad_groups = self.robot_model.grad_groups
         self.tendon_joints = self.robot_model.tendon_joints
+        # Optional (b, h, dof) -> (b, h, dof) map applied to joint positions before
+        # forward kinematics only; state_seq keeps the optimized values.
+        self.fk_position_hook = None
 
         # #pre-allocating memory for rollouts
         self.state_seq = JointState.from_state_tensor(
@@ -465,6 +468,9 @@ class KinematicModel(KinematicModelConfig):
             state_seq = self.tensor_step(start_state_shaped, act_seq, state_seq, start_state_idx)
 
         shape_tup = (curr_batch_size * num_traj_points, self.n_dofs)
+        fk_q = state_seq.position
+        if self.fk_position_hook is not None:
+            fk_q = self.fk_position_hook(fk_q)
         with profiler.record_function("fk + jacobian"):
             (
                 ee_pos_seq,
@@ -474,7 +480,7 @@ class KinematicModel(KinematicModelConfig):
                 link_pos_seq,
                 link_quat_seq,
                 link_spheres,
-            ) = self.robot_model.forward(state_seq.position.view(shape_tup))
+            ) = self.robot_model.forward(fk_q.reshape(shape_tup))
         link_pos_seq = link_pos_seq.view(
             ((curr_batch_size, num_traj_points, link_pos_seq.shape[1], 3))
         )

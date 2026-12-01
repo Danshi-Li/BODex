@@ -1,0 +1,762 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="left_sharpa_wave">
+  <link name="left_hand_C_MC">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_hand_C_MC_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="-0.00216 -0.00536 0.04011" />
+      <mass value="0.6506" />
+      <inertia ixx="0.000674245" ixy="-2.498e-06" ixz="-7.348e-06" iyy="0.000793354" iyz="0.000105749" izz="0.000294753" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_hand_C_MC.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_thumb_CMC_VL">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_thumb_CMC_VL_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="-0.00065 -0.0002 0.0" />
+      <mass value="0.0025" />
+      <inertia ixx="2.08e-07" ixy="-1.853e-08" ixz="0.0" iyy="1.39e-07" iyz="0.0" izz="2.6e-07" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_thumb_CMC_VL_visual.glb" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_thumb_MC">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_thumb_MC_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.03643 -0.01024 -0.00517" />
+      <mass value="0.13587" />
+      <inertia ixx="1.922e-05" ixy="-1.981e-08" ixz="-5.1687e-07" iyy="4.3621e-05" iyz="1.534e-06" izz="4.6191e-05" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_thumb_MC.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_thumb_MCP_VL">
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="-1.29e-09 1.1e-10 0.0" />
+      <mass value="8e-05" />
+      <inertia ixx="6.4e-08" ixy="1.61e-09" ixz="0.0" iyy="3.8e-08" iyz="0.0" izz="7.9e-08" />
+    </inertial>
+  </link>
+  <link name="left_thumb_PP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_thumb_PP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.021256 -0.00095 0.00092" />
+      <mass value="0.03078" />
+      <inertia ixx="1.255e-06" ixy="-4e-07" ixz="4.267e-08" iyy="6.047e-06" iyz="-2.004e-08" izz="5.915e-06" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_thumb_PP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_thumb_DP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_thumb_DP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.00832 -0.0018 -0.00101" />
+      <mass value="0.00988" />
+      <inertia ixx="3.1462e-07" ixy="-1.026e-07" ixz="7.094e-08" iyy="1.038e-06" iyz="-1.4e-08" izz="1.05884e-06" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_thumb_DP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_thumb_elastomer">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/thumb_elastomer_surface.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="0.0001" />
+      <inertia ixx="1e-10" ixy="0.0" ixz="0.0" iyy="1e-10" iyz="0.0" izz="1e-10" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_thumb_elastomer.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_thumb_fingertip">
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="1e-06" />
+      <inertia ixx="2e-12" ixy="0.0" ixz="0.0" iyy="2e-12" iyz="0.0" izz="2e-12" />
+    </inertial>
+  </link>
+  <link name="left_index_MCP_VL">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_MCP_VL_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="-0.0092 -0.0013 0.0" />
+      <mass value="0.00221" />
+      <inertia ixx="1.77e-07" ixy="5.4e-09" ixz="0.0" iyy="1.104e-07" iyz="0.0" izz="2.23e-07" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_index_MCP_VL.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_index_PP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_PP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.027 -0.00055 -0.00068" />
+      <mass value="0.04741" />
+      <inertia ixx="2.168e-06" ixy="-3.29e-07" ixz="-1.34e-07" iyy="1.1394e-05" iyz="-1.608e-08" izz="1.1045e-05" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_index_PP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_index_MP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_MP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.01212 -0.00116 0.00058" />
+      <mass value="0.01824" />
+      <inertia ixx="5.77e-07" ixy="-1.835e-08" ixz="1.0615e-07" iyy="1.923e-06" iyz="-4.01e-09" izz="1.9986e-06" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_index_MP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_index_DP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_DP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.01276 -0.00263 -0.00011" />
+      <mass value="0.00455" />
+      <inertia ixx="1.343e-07" ixy="-1.48e-09" ixz="5.97e-09" iyy="2.9365e-07" iyz="-8.7e-10" izz="2.981e-07" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_index_DP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_index_elastomer">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/elastomer_surface.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="0.0001" />
+      <inertia ixx="1e-10" ixy="0.0" ixz="0.0" iyy="1e-10" iyz="0.0" izz="1e-10" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_index_elastomer.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_index_fingertip">
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="1e-06" />
+      <inertia ixx="2e-12" ixy="0.0" ixz="0.0" iyy="2e-12" iyz="0.0" izz="2e-12" />
+    </inertial>
+  </link>
+  <link name="left_middle_MCP_VL">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_MCP_VL_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="-0.0092 -0.0013 0.0" />
+      <mass value="0.00221" />
+      <inertia ixx="1.77e-07" ixy="5.4e-09" ixz="0.0" iyy="1.104e-07" iyz="0.0" izz="2.23e-07" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_middle_MCP_VL.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_middle_PP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_PP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.027 -0.00055 -0.00068" />
+      <mass value="0.04741" />
+      <inertia ixx="2.168e-06" ixy="-3.29e-07" ixz="-1.34e-07" iyy="1.1394e-05" iyz="-1.608e-08" izz="1.1045e-05" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_middle_PP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_middle_MP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_MP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.01212 -0.00116 0.00058" />
+      <mass value="0.01824" />
+      <inertia ixx="5.77e-07" ixy="-1.835e-08" ixz="1.0615e-07" iyy="1.923e-06" iyz="-4.01e-09" izz="1.9986e-06" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_middle_MP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_middle_DP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_DP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.01276 -0.00263 -0.00011" />
+      <mass value="0.00455" />
+      <inertia ixx="1.343e-07" ixy="-1.48e-09" ixz="5.97e-09" iyy="2.9365e-07" iyz="-8.7e-10" izz="2.981e-07" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_middle_DP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_middle_elastomer">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/elastomer_surface.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="0.0001" />
+      <inertia ixx="1e-10" ixy="0.0" ixz="0.0" iyy="1e-10" iyz="0.0" izz="1e-10" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_middle_elastomer.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_middle_fingertip">
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="1e-06" />
+      <inertia ixx="2e-12" ixy="0.0" ixz="0.0" iyy="2e-12" iyz="0.0" izz="2e-12" />
+    </inertial>
+  </link>
+  <link name="left_ring_MCP_VL">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_MCP_VL_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="-0.0092 -0.0013 0.0" />
+      <mass value="0.00221" />
+      <inertia ixx="1.77e-07" ixy="5.4e-09" ixz="0.0" iyy="1.104e-07" iyz="0.0" izz="2.23e-07" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_ring_MCP_VL.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_ring_PP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_PP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.027 -0.00055 -0.00068" />
+      <mass value="0.04741" />
+      <inertia ixx="2.168e-06" ixy="-3.29e-07" ixz="-1.34e-07" iyy="1.1394e-05" iyz="-1.608e-08" izz="1.1045e-05" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_ring_PP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_ring_MP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_MP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.01212 -0.00116 0.00058" />
+      <mass value="0.01824" />
+      <inertia ixx="5.77e-07" ixy="-1.835e-08" ixz="1.0615e-07" iyy="1.923e-06" iyz="-4.01e-09" izz="1.9986e-06" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_ring_MP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_ring_DP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_DP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.01276 -0.00263 -0.00011" />
+      <mass value="0.00455" />
+      <inertia ixx="1.343e-07" ixy="-1.48e-09" ixz="5.97e-09" iyy="2.9365e-07" iyz="-8.7e-10" izz="2.981e-07" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_ring_DP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_ring_elastomer">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/elastomer_surface.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="0.0001" />
+      <inertia ixx="1e-10" ixy="0.0" ixz="0.0" iyy="1e-10" iyz="0.0" izz="1e-10" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_ring_elastomer.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_ring_fingertip">
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="1e-06" />
+      <inertia ixx="2e-12" ixy="0.0" ixz="0.0" iyy="2e-12" iyz="0.0" izz="2e-12" />
+    </inertial>
+  </link>
+  <link name="left_pinky_MC">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_pinky_MC_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0107985 0.00598801 -0.0335125" />
+      <mass value="0.12541" />
+      <inertia ixx="3.7226e-05" ixy="-3.22784e-08" ixz="-7.9079e-07" iyy="4.4739e-05" iyz="-1.019e-06" izz="1.7056e-05" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_pinky_MC.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_pinky_MCP_VL">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_MCP_VL_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="-0.0092 -0.0013 0.0" />
+      <mass value="0.00221" />
+      <inertia ixx="1.77e-07" ixy="5.4e-09" ixz="0.0" iyy="1.104e-07" iyz="0.0" izz="2.23e-07" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_pinky_MCP_VL.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_pinky_PP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_PP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.027 -0.00055 -0.00068" />
+      <mass value="0.04741" />
+      <inertia ixx="2.168e-06" ixy="-3.29e-07" ixz="-1.34e-07" iyy="1.1394e-05" iyz="-1.608e-08" izz="1.1045e-05" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_pinky_PP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_pinky_MP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_MP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.01212 -0.00116 0.00058" />
+      <mass value="0.01824" />
+      <inertia ixx="5.77e-07" ixy="-1.835e-08" ixz="1.0615e-07" iyy="1.923e-06" iyz="-4.01e-09" izz="1.9986e-06" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_pinky_MP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_pinky_DP">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/left_DP_visual.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.01276 -0.00263 -0.00011" />
+      <mass value="0.00455" />
+      <inertia ixx="1.343e-07" ixy="-1.48e-09" ixz="5.97e-09" iyy="2.9365e-07" iyz="-8.7e-10" izz="2.981e-07" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_pinky_DP.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_pinky_elastomer">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/visual/elastomer_surface.glb" />
+      </geometry>
+    </visual>
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="0.0001" />
+      <inertia ixx="1e-10" ixy="0.0" ixz="0.0" iyy="1e-10" iyz="0.0" izz="1e-10" />
+    </inertial>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/collision/left_pinky_elastomer.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_pinky_fingertip">
+    <inertial>
+      <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0" />
+      <mass value="1e-06" />
+      <inertia ixx="2e-12" ixy="0.0" ixz="0.0" iyy="2e-12" iyz="0.0" izz="2e-12" />
+    </inertial>
+  </link>
+  <joint name="left_thumb_CMC_FE" type="revolute">
+    <origin rpy="0.0 0.0 -1.5708" xyz="0.01 -0.026 0.0214" />
+    <parent link="left_hand_C_MC" />
+    <child link="left_thumb_CMC_VL" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.1745" upper="1.9199" velocity="1.5" />
+  </joint>
+  <joint name="left_index_MCP_FE" type="revolute">
+    <origin rpy="3.1415926535889307 -1.5707926535897931 1.5707926535906556" xyz="0.001 -0.0303 0.0959" />
+    <parent link="left_hand_C_MC" />
+    <child link="left_index_MCP_VL" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.17453293" upper="1.5708" velocity="1.5" />
+  </joint>
+  <joint name="left_middle_MCP_FE" type="revolute">
+    <origin rpy="3.1415926535889307 -1.5707926535897931 1.5707926535906556" xyz="0.0 -0.01 0.0989" />
+    <parent link="left_hand_C_MC" />
+    <child link="left_middle_MCP_VL" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.17453293" upper="1.5708" velocity="1.5" />
+  </joint>
+  <joint name="left_ring_MCP_FE" type="revolute">
+    <origin rpy="3.1415926535889307 -1.5707926535897931 1.5707926535906556" xyz="0.0015 0.0103 0.0929" />
+    <parent link="left_hand_C_MC" />
+    <child link="left_ring_MCP_VL" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.17453293" upper="1.5708" velocity="1.5" />
+  </joint>
+  <joint name="left_pinky_CMC" type="revolute">
+    <origin rpy="3.1415853071795867 0.0 -3.1415853071795867" xyz="0.01136 0.0263 0.0869" />
+    <parent link="left_hand_C_MC" />
+    <child link="left_pinky_MC" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="0.2618" velocity="1.5" />
+  </joint>
+  <joint name="left_pinky_MCP_FE" type="revolute">
+    <origin rpy="1.5707926535906556 1.5707926535897934 -3.1415926535889307" xyz="0.00836 0.0048 0.0" />
+    <parent link="left_pinky_MC" />
+    <child link="left_pinky_MCP_VL" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.17453293" upper="1.5708" velocity="1.5" />
+  </joint>
+  <joint name="left_pinky_MCP_AA" type="revolute">
+    <origin rpy="1.5708 0.0 0.0" xyz="0.0 0.0 0.0" />
+    <parent link="left_pinky_MCP_VL" />
+    <child link="left_pinky_PP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.3491" upper="0.3491" velocity="1.5" />
+  </joint>
+  <joint name="left_pinky_PIP" type="revolute">
+    <origin rpy="-1.5708 0.0 0.0" xyz="0.047 0.0 0.0" />
+    <parent link="left_pinky_PP" />
+    <child link="left_pinky_MP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="1.7453" velocity="1.5" />
+  </joint>
+  <joint name="left_pinky_DIP" type="revolute">
+    <origin rpy="0.0 0.0 0.0" xyz="0.0315 0.0 0.0" />
+    <parent link="left_pinky_MP" />
+    <child link="left_pinky_DP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="1.3963" velocity="1.5" />
+  </joint>
+  <joint name="left_pinky_elastomer_fix_joint" type="fixed">
+    <origin rpy="1.5707963267949 -1.570796326794893 0.0" xyz="0.0 0.0 0.0" />
+    <parent link="left_pinky_DP" />
+    <child link="left_pinky_elastomer" />
+  </joint>
+  <joint name="left_pinky_fingertip_fix_joint" type="fixed">
+    <origin rpy="1.5707963267949 1.5707963267949 0.0" xyz="0.0 -0.0260092574262507 0.0" />
+    <parent link="left_pinky_elastomer" />
+    <child link="left_pinky_fingertip" />
+  </joint>
+  <joint name="left_ring_MCP_AA" type="revolute">
+    <origin rpy="1.5708 0.0 0.0" xyz="0.0 0.0 0.0" />
+    <parent link="left_ring_MCP_VL" />
+    <child link="left_ring_PP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.3491" upper="0.3491" velocity="1.5" />
+  </joint>
+  <joint name="left_ring_PIP" type="revolute">
+    <origin rpy="-1.5708 0.0 0.0" xyz="0.047 0.0 0.0" />
+    <parent link="left_ring_PP" />
+    <child link="left_ring_MP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="1.7453" velocity="1.5" />
+  </joint>
+  <joint name="left_ring_DIP" type="revolute">
+    <origin rpy="0.0 0.0 0.0" xyz="0.0315 0.0 0.0" />
+    <parent link="left_ring_MP" />
+    <child link="left_ring_DP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="1.3963" velocity="1.5" />
+  </joint>
+  <joint name="left_ring_elastomer_fix_joint" type="fixed">
+    <origin rpy="-1.5707926535906556 -1.5707926535897931 -3.1415926535889307" xyz="0.0 0.0 0.0" />
+    <parent link="left_ring_DP" />
+    <child link="left_ring_elastomer" />
+  </joint>
+  <joint name="left_ring_fingertip_fix_joint" type="fixed">
+    <origin rpy="1.5707963267949 1.5707963267949 0.0" xyz="0.0 -0.0260092574262507 0.0" />
+    <parent link="left_ring_elastomer" />
+    <child link="left_ring_fingertip" />
+  </joint>
+  <joint name="left_middle_MCP_AA" type="revolute">
+    <origin rpy="1.5708 0.0 0.0" xyz="0.0 0.0 0.0" />
+    <parent link="left_middle_MCP_VL" />
+    <child link="left_middle_PP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.3491" upper="0.3491" velocity="1.5" />
+  </joint>
+  <joint name="left_middle_PIP" type="revolute">
+    <origin rpy="-1.5708 0.0 0.0" xyz="0.047 0.0 0.0" />
+    <parent link="left_middle_PP" />
+    <child link="left_middle_MP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="1.7453" velocity="1.5" />
+  </joint>
+  <joint name="left_middle_DIP" type="revolute">
+    <origin rpy="0.0 0.0 0.0" xyz="0.0315 0.0 0.0" />
+    <parent link="left_middle_MP" />
+    <child link="left_middle_DP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="1.3963" velocity="1.5" />
+  </joint>
+  <joint name="left_middle_elastomer_fix_joint" type="fixed">
+    <origin rpy="1.5707963267949 -1.570796326794893 0.0" xyz="0.0 0.0 0.0" />
+    <parent link="left_middle_DP" />
+    <child link="left_middle_elastomer" />
+  </joint>
+  <joint name="left_middle_fingertip_fix_joint" type="fixed">
+    <origin rpy="1.5707963267949 1.5707963267949 0.0" xyz="0.0 -0.0260092574262507 0.0" />
+    <parent link="left_middle_elastomer" />
+    <child link="left_middle_fingertip" />
+  </joint>
+  <joint name="left_index_MCP_AA" type="revolute">
+    <origin rpy="1.5708 0.0 0.0" xyz="0.0 0.0 0.0" />
+    <parent link="left_index_MCP_VL" />
+    <child link="left_index_PP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.3491" upper="0.3491" velocity="1.5" />
+  </joint>
+  <joint name="left_index_PIP" type="revolute">
+    <origin rpy="-1.5708 0.0 0.0" xyz="0.047 0.0 0.0" />
+    <parent link="left_index_PP" />
+    <child link="left_index_MP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="1.7453" velocity="1.5" />
+  </joint>
+  <joint name="left_index_DIP" type="revolute">
+    <origin rpy="0.0 0.0 0.0" xyz="0.0315 0.0 0.0" />
+    <parent link="left_index_MP" />
+    <child link="left_index_DP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="1.3963" velocity="1.5" />
+  </joint>
+  <joint name="left_index_elastomer_fix_joint" type="fixed">
+    <origin rpy="1.5707963267949 -1.570796326794893 0.0" xyz="0.0 0.0 0.0" />
+    <parent link="left_index_DP" />
+    <child link="left_index_elastomer" />
+  </joint>
+  <joint name="left_index_fingertip_fix_joint" type="fixed">
+    <origin rpy="1.5707963267949 1.5707963267949 0.0" xyz="0.0 -0.0260092574262508 0.0" />
+    <parent link="left_index_elastomer" />
+    <child link="left_index_fingertip" />
+  </joint>
+  <joint name="left_thumb_CMC_AA" type="revolute">
+    <origin rpy="1.5707999999999998 -0.7854 0.0" xyz="0.0 -0.005 0.0" />
+    <parent link="left_thumb_CMC_VL" />
+    <child link="left_thumb_MC" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.3491" upper="0.3491" velocity="1.5" />
+  </joint>
+  <joint name="left_thumb_MCP_FE" type="revolute">
+    <origin rpy="-0.5236 0.0 0.0" xyz="0.065 -0.006 -0.010392" />
+    <parent link="left_thumb_MC" />
+    <child link="left_thumb_MCP_VL" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.5236" upper="1.3963" velocity="1.5" />
+  </joint>
+  <joint name="left_thumb_MCP_AA" type="revolute">
+    <origin rpy="1.5708 0.0 0.0" xyz="0.0 0.0 0.0" />
+    <parent link="left_thumb_MCP_VL" />
+    <child link="left_thumb_PP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="-0.3491" upper="0.3491" velocity="1.5" />
+  </joint>
+  <joint name="left_thumb_IP" type="revolute">
+    <origin rpy="-1.5708 0.0 0.0" xyz="0.039 0.0 0.0" />
+    <parent link="left_thumb_PP" />
+    <child link="left_thumb_DP" />
+    <axis xyz="0.0 0.0 1.0" />
+    <limit effort="1000.0" lower="0.0" upper="1.7453" velocity="1.5" />
+  </joint>
+  <joint name="left_thumb_elastomer_fix_joint" type="fixed">
+    <origin rpy="1.5707963267949 -1.570796326794893 0.0" xyz="0.0 0.0 0.0" />
+    <parent link="left_thumb_DP" />
+    <child link="left_thumb_elastomer" />
+  </joint>
+  <joint name="left_thumb_fingertip_fix_joint" type="fixed">
+    <origin rpy="1.5707963267949 1.5707963267949 0.0" xyz="0.0 -0.0276109346321216 0.0" />
+    <parent link="left_thumb_elastomer" />
+    <child link="left_thumb_fingertip" />
+  </joint>
+</robot>
