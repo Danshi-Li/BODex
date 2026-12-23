@@ -645,7 +645,7 @@ namespace Curobo
                            const float *jointOffset, // nlinks
                            const int batchSize, const int nspheres,
                            const int nlinks, const int njoints,
-                           const int store_n_links)
+                           const int store_n_links, const int rows_per_env)
     {
       extern __shared__ float cumul_mat[];
 
@@ -654,6 +654,9 @@ namespace Curobo
 
       if (batch >= batchSize)
         return;
+
+      // cuRobo flattens [environment, seeds, samples, time] in that order.
+      fixedTransform += (batch / rows_per_env) * nlinks * M * M;
 
       int col_idx           = threadIdx.x % 4;
       const int local_batch = threadIdx.x / 4;
@@ -821,7 +824,7 @@ namespace Curobo
       const int16_t *linkChainMap,     // nlinks*nlinks
       const float *jointOffset,        // nlinks*2
       const int batchSize, const int nspheres, const int nlinks,
-      const int njoints, const int store_n_links)
+      const int njoints, const int store_n_links, const int rows_per_env)
     {
       extern __shared__ float cumul_mat[];
 
@@ -831,6 +834,9 @@ namespace Curobo
 
       if (batch >= batchSize)
         return;
+
+      // cuRobo flattens [environment, seeds, samples, time] in that order.
+      fixedTransform += (batch / rows_per_env) * nlinks * M * M;
         // Each thread computes one element of the cumul_mat.
       // first 4 threads compute a row of the output;
       const int elem_idx    = threadIdx.x % 16;
@@ -1229,6 +1235,10 @@ std::vector<torch::Tensor>kin_fused_forward(
   CHECK_INPUT(joint_offset_map);
 
   const int n_links       = link_map.size(0);
+  const int envs = fixed_transform.numel() / (n_links * M * M);
+  TORCH_CHECK(envs > 0 && fixed_transform.numel() == envs * n_links * M * M
+              && batch_size % envs == 0, "Invalid per-environment fixed transforms");
+  const int rows_per_env = batch_size / envs;
   const int store_n_links = link_pos.size(1);
   assert(joint_map.dtype() == torch::kInt16);
   assert(joint_map_type.dtype() == torch::kInt8);
@@ -1281,7 +1291,7 @@ std::vector<torch::Tensor>kin_fused_forward(
         link_sphere_map.data_ptr<int16_t>(),
         joint_offset_map.data_ptr<float>(),
         batch_size, n_spheres,
-        n_links, n_joints, store_n_links);
+        n_links, n_joints, store_n_links, rows_per_env);
     }));
   }
   else
@@ -1302,7 +1312,7 @@ std::vector<torch::Tensor>kin_fused_forward(
         link_sphere_map.data_ptr<int16_t>(),
         joint_offset_map.data_ptr<float>(),
         batch_size, n_spheres,
-        n_links, n_joints, store_n_links);
+        n_links, n_joints, store_n_links, rows_per_env);
     }));
   }
   C10_CUDA_KERNEL_LAUNCH_CHECK();
@@ -1345,6 +1355,10 @@ std::vector<torch::Tensor>kin_fused_backward_16t(
   CHECK_INPUT(joint_offset_map);
 
   const int n_links       = link_map.size(0);
+  const int envs = fixed_transform.numel() / (n_links * M * M);
+  TORCH_CHECK(envs > 0 && fixed_transform.numel() == envs * n_links * M * M
+              && batch_size % envs == 0, "Invalid per-environment fixed transforms");
+  const int rows_per_env = batch_size / envs;
   const int store_n_links = store_link_map.size(0);
 
   // assert(n_links < 128);
@@ -1411,7 +1425,7 @@ std::vector<torch::Tensor>kin_fused_backward_16t(
           link_chain_map.data_ptr<int16_t>(),
           joint_offset_map.data_ptr<float>(),
           batch_size, n_spheres,
-          n_links, n_joints, store_n_links);
+          n_links, n_joints, store_n_links, rows_per_env);
       }));
     }
     else if (n_joints < 64)
@@ -1435,7 +1449,7 @@ std::vector<torch::Tensor>kin_fused_backward_16t(
           link_chain_map.data_ptr<int16_t>(),
           joint_offset_map.data_ptr<float>(),
           batch_size, n_spheres,
-          n_links, n_joints, store_n_links);
+          n_links, n_joints, store_n_links, rows_per_env);
       }));
     }
     else
@@ -1459,7 +1473,7 @@ std::vector<torch::Tensor>kin_fused_backward_16t(
           link_chain_map.data_ptr<int16_t>(),
           joint_offset_map.data_ptr<float>(),
           batch_size, n_spheres,
-          n_links, n_joints, store_n_links);
+          n_links, n_joints, store_n_links, rows_per_env);
       }));
     }
 
@@ -1488,7 +1502,7 @@ std::vector<torch::Tensor>kin_fused_backward_16t(
         link_chain_map.data_ptr<int16_t>(),
         joint_offset_map.data_ptr<float>(),
         batch_size, n_spheres,
-        n_links, n_joints, store_n_links);
+        n_links, n_joints, store_n_links, rows_per_env);
     }));
   }
   C10_CUDA_KERNEL_LAUNCH_CHECK();

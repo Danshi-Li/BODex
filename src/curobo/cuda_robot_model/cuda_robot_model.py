@@ -709,6 +709,7 @@ class CudaRobotModel(CudaRobotModelConfig):
         Returns:
             Tuple[Tensor, Tensor, Tensor]: Link positions, link quaternions, link
         """
+        fixed = self.kinematics_config.fixed_transforms
         link_pos, link_quat, robot_spheres = get_cuda_kinematics(
             self._link_pos_seq,
             self._link_quat_seq,
@@ -716,7 +717,7 @@ class CudaRobotModel(CudaRobotModelConfig):
             self._global_cumul_mat,
             q,
             self.kinematics_config.use_root_pose,
-            self.kinematics_config.fixed_transforms,
+            getattr(fixed, "g3_batch_transforms", fixed),
             self.kinematics_config.link_spheres,
             self.kinematics_config.link_map,  # tells which link is attached to which link i
             self.kinematics_config.joint_map,  # tells which joint is attached to a link i

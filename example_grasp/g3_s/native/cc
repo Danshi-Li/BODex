@@ -1,0 +1,2 @@
+#!/bin/bash
+exec g++ -std=c++17 -fPIC -O2 -DNDEBUG -DHAVE_OSQP -I. -Iusr/include -Iusr/include/eigen3 -Iusr/include/jsoncpp -Iinst/include/osqp -Itrajopt-master/trajopt_common/include -Itrajopt-master/trajopt_sco/include -fopenmp "$@"

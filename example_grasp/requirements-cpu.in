@@ -1,0 +1,4 @@
+# Extra wheels on top of the Dexonomy environment (MuJoCo 3.3.3, qpsolvers 4.8.0).
+mink==0.0.13
+ompl==2.0.3
+daqp==0.12.1

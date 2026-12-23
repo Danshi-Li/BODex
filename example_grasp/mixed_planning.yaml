@@ -1,0 +1,18 @@
+# Relative weights. Zero disables a family, including on retry.
+weights:
+  curobo: 1
+  mink: 1
+  ompl: 1
+ompl_planner: ompl_rrt_connect  # or ompl_prm
+
+# Reject if any cumulative approach length exceeds its cap. null disables one cap.
+max_lengths:
+  wrist_mm: 400
+  palm_mm: 450
+  palm_deg: 180
+  arm_rad: 3.2
+
+# Original BODex wrist check, both conditions must hold to reject.
+detour:
+  ratio: 1.5
+  max_deviation_mm: 120

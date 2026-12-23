@@ -623,7 +623,7 @@ def _cap_table_pieces(meshes, max_pieces):
 
 
 @functools.lru_cache(maxsize=None)
-def _read_g3_mesh_table_asset(asset_dir):
+def _read_g3_mesh_table_asset(asset_dir, *, include_uncapped=False):
     """Capped collision pieces, XY bounds and tabletop height of a table_mesh asset."""
     root = _table_mesh_root(asset_dir)
     cfg = load_json(join_path(root, "config.json"))
@@ -637,13 +637,20 @@ def _read_g3_mesh_table_asset(asset_dir):
         (np.asarray(m.vertices), np.asarray(m.faces))
         for m in _cap_table_pieces(meshes, G3_TABLE_MAX_PIECES)
     ]
-    return {
+    result = {
         "lo": lo,
         "hi": hi,
         "top_z": top_z,
         "pieces": pieces,
         "heightmap": _g3_heightmap([np.asarray(m.vertices) for m in meshes], top_z),
     }
+    if include_uncapped:
+        # MuJoCo uses every solid component, including the ones joined above.
+        result["uncapped"] = {
+            f"piece{i:03d}": (np.asarray(m.vertices), np.asarray(m.faces))
+            for i, m in enumerate(meshes)
+        }
+    return result
 
 
 def _load_g3_mesh_table_asset(asset_dir, side, scale=None):

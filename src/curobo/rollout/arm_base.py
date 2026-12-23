@@ -465,6 +465,16 @@ class ArmBase(RolloutBase, ArmBaseConfig):
         else:
             self._ignore_valid_len.copy_(valid_len)
 
+    scene_collision = None
+
+    def _scene_collision(self, state, env, progress, kind):
+        if self.scene_collision is not None:
+            return self.scene_collision(self, state, env, progress, kind)
+        cost = getattr(self, "primitive_collision_" + kind)
+        return self._mask_scene_collision(
+            cost.forward(state.robot_spheres, env_query_idx=env, opt_progress=progress)
+        )
+
     def _mask_scene_collision(self, coll: torch.Tensor) -> torch.Tensor:
         """Multiply scene-collision by a CUDA-graph-safe per-timestep weight."""
         if coll is None:
@@ -513,12 +523,10 @@ class ArmBase(RolloutBase, ArmBaseConfig):
             and self.primitive_collision_cost.enabled
         ):
             with profiler.record_function("cost/collision"):
-                coll_cost = self.primitive_collision_cost.forward(
-                    state.robot_spheres,
-                    env_query_idx=self._goal_buffer.batch_world_idx,
-                    opt_progress=opt_progress,
+                coll_cost = self._scene_collision(
+                    state, self._goal_buffer.batch_world_idx, opt_progress, "cost"
                 )
-                cost_list.append(self._mask_scene_collision(coll_cost))
+                cost_list.append(coll_cost)
         if return_list:
             return cost_list
         if self.sum_horizon:
@@ -541,18 +549,8 @@ class ArmBase(RolloutBase, ArmBaseConfig):
             self.constraint_cfg.primitive_collision_cfg is not None
             and self.primitive_collision_constraint.enabled
         ):
-            if use_batch_env and self._goal_buffer.batch_world_idx is not None:
-                coll_constraint = self.primitive_collision_constraint.forward(
-                    state.robot_spheres,
-                    env_query_idx=self._goal_buffer.batch_world_idx,
-                    opt_progress=1.0
-                )
-            else:
-                coll_constraint = self.primitive_collision_constraint.forward(
-                    state.robot_spheres, env_query_idx=None,
-                    opt_progress=1.0
-                )
-            coll_constraint = self._mask_scene_collision(coll_constraint)
+            env = self._goal_buffer.batch_world_idx if use_batch_env else None
+            coll_constraint = self._scene_collision(state, env, 1.0, "constraint")
 
             constraint_list.append(coll_constraint)
         if (
@@ -934,4 +932,3 @@ class ArmBase(RolloutBase, ArmBaseConfig):
             self.primitive_collision_cost.update_contact_distance(contact_distance)
         if self.constraint_cfg.primitive_collision_cfg is not None:
             self.primitive_collision_constraint.update_contact_distance(contact_distance)
-        

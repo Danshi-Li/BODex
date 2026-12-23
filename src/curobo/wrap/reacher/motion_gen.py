@@ -1043,6 +1043,9 @@ class MotionGenPlanConfig:
     #: Finetune dt scale for joint space planning.
     finetune_js_dt_scale: Optional[float] = 1.1
 
+    #: TrajOpt scene mask only. Final geometric validation is independent.
+    grasp_collision_knots: int = 2
+
     def __post_init__(self):
         """Post initialization checks."""
         if not self.enable_opt and not self.enable_graph:
@@ -1078,6 +1081,7 @@ class MotionGenPlanConfig:
             finetune_js_dt_scale=self.finetune_js_dt_scale,
             check_start_validity=self.check_start_validity,
             ignore_near_grasp_collision=self.ignore_near_grasp_collision,
+            grasp_collision_knots=self.grasp_collision_knots,
         )
 
 
@@ -2181,7 +2185,9 @@ class MotionGen(MotionGenConfig):
         )
         force_graph = plan_config.enable_graph
         valid_query = True
-        self.set_ignore_near_grasp_collision(bool(plan_config.ignore_near_grasp_collision))
+        self.set_ignore_near_grasp_collision(
+            bool(plan_config.ignore_near_grasp_collision), n_steps=plan_config.grasp_collision_knots
+        )
         if plan_config.check_start_validity:
             valid_query, status = self.check_start_state(
                 self._start_state_for_check(start_state),
@@ -3098,7 +3104,9 @@ class MotionGen(MotionGenConfig):
         start_time = time.time()
         valid_query = True
         plan_config = plan_config.clone()
-        self.set_ignore_near_grasp_collision(bool(plan_config.ignore_near_grasp_collision))
+        self.set_ignore_near_grasp_collision(
+            bool(plan_config.ignore_near_grasp_collision), n_steps=plan_config.grasp_collision_knots
+        )
         if plan_config.check_start_validity:
             valid_query, status = self.check_start_state(
                 self._start_state_for_check(start_state),

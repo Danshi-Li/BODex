@@ -2,17 +2,23 @@
 import time
 import os
 import sys
-import math
 import datetime
 import copy
-import gc
-import warnings
-import xml.etree.ElementTree as ET
 
 _EX_DIR = os.path.dirname(os.path.abspath(__file__))
 if _EX_DIR not in sys.path:
     sys.path.insert(0, _EX_DIR)
 import traj_detour
+from g3_fingers import (
+    _close_fingers_along,
+    _close_fingers_from,
+    _finger_close_cfg,
+    _finger_close_desc,
+    _finger_close_profile,
+    _finger_close_start,
+    _knot_path_index,
+)
+from g3_posture import G3PostureSampler as _G3PostureSampler, _G3_LEG_SCALE_RANGE
 
 # Third Party
 import torch
@@ -23,7 +29,6 @@ import argparse
 from curobo.geom.sdf.world import WorldConfig
 from curobo.types.base import TensorDeviceType
 from curobo.cuda_robot_model.cuda_robot_model import CudaRobotModel
-from curobo.cuda_robot_model.types import KinematicsTensorConfig
 from curobo.types.robot import JointState, RobotConfig
 from curobo.types.math import Pose
 from curobo.wrap.reacher.motion_gen import MotionGen, MotionGenConfig, MotionGenPlanConfig
@@ -80,7 +85,11 @@ def _load_world_info(dataset, index, resample=0):
     except FileNotFoundError as e:
         log_warn(f"Skip grasp {index}: {e}")
         return {"missing": True}
-    world_info_dict = _world_config_collate_fn([item])
+    return _collate_world(item)
+
+
+def _collate_world(item):
+    world_info_dict = _world_config_collate_fn([item.copy()])
     if "missing" not in world_info_dict:
         for k, v in world_info_dict.items():
             if "qpos" in k or k == "scene_path":
@@ -102,136 +111,6 @@ def _init_clearance_ok(checker, sphere_idx, qpos):
     spheres = checker.get_kinematics(qpos.view(1, -1)).link_spheres_tensor.clone()
     spheres[:, sphere_idx, 3] += INIT_CLEARANCE
     return float(checker.get_collision_constraint(spheres.unsqueeze(1)).max()) == 0.0
-
-
-# Fixed joints of the G3 URDF. Head joints are at 0. Leg joints use the ready
-# pose, and each trajectory adds a sampled rotation about the joint axis.
-_G3_HEAD_JOINTS = ("head_joint1", "head_joint2")
-_G3_LEG_JOINTS = ("leg_joint1", "leg_joint2", "leg_joint3")
-_G3_LEG_OFFSET = np.array([0.02, 0.07, 0.05])
-# Below about -6 the crouched arm starts within INIT_CLEARANCE of the table for
-# nearly every scene; above about +4 IK misses most grasps.
-_G3_LEG_SCALE_RANGE = (-6.0, 4.0)
-_GOLDEN = (math.sqrt(5.0) - 1.0) / 2.0
-
-
-def _rpy_matrix(rpy):
-    """URDF fixed-axis rpy: R = Rz(yaw) Ry(pitch) Rx(roll)."""
-    roll, pitch, yaw = rpy
-    cr, sr = np.cos(roll), np.sin(roll)
-    cp, sp = np.cos(pitch), np.sin(pitch)
-    cy, sy = np.cos(yaw), np.sin(yaw)
-    return np.array(
-        [
-            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
-            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
-            [-sp, cp * sr, cp * cr],
-        ]
-    )
-
-
-class _G3PostureSampler:
-    """Draws a new G3 head/leg posture for every trajectory.
-
-    The robot models are built once from the nominal URDF. A posture is applied
-    by overwriting the fixed transforms of the head and leg joints in every live
-    kinematics model of the arm (MotionGen and its solvers, IK, RobotWorld), in
-    place, so captured CUDA graphs stay valid. Postures are the joint-axis
-    rotations in _G3_HEAD_JOINTS + _G3_LEG_JOINTS order, which evaluation and
-    rendering apply to the same fixed joints of the G3 MJCF.
-
-    ``shoulder`` is the origin of ``shoulder_link`` in the robot root frame at
-    the current posture, for the reach checks that use G3_SHOULDER_POS.
-    """
-
-    def __init__(self, urdf_path, shoulder_link, nominal_shoulder):
-        seed = os.environ.get("BODEX_G3_POSTURE_SEED")
-        self._rng = np.random.default_rng(int(seed)) if seed else np.random.default_rng()
-        # Leg scales follow a golden-ratio sequence from a random start, so any
-        # run of consecutive trajectories covers the range evenly.
-        self._leg_u = float(self._rng.uniform())
-        root = ET.parse(urdf_path).getroot()
-        joint_of = {j.find("child").get("link"): j for j in root.findall("joint")}
-        self._origin = {}
-        for name in _G3_HEAD_JOINTS + _G3_LEG_JOINTS:
-            joint = root.find(f"./joint[@name='{name}']")
-            self._origin[joint.find("child").get("link")] = _joint_origin(joint)
-        self._shoulder_chain = []
-        link = shoulder_link
-        while link in joint_of:
-            self._shoulder_chain.insert(0, (link, _joint_origin(joint_of[link])))
-            link = joint_of[link].find("parent").get("link")
-        self._targets = {}
-        self.posture = np.zeros(len(self._origin))
-        self.scale = 0.0
-        self.shoulder = self._shoulder_pos()
-        if not np.allclose(self.shoulder, nominal_shoulder, atol=1e-3):
-            raise RuntimeError(
-                f"{shoulder_link} at {self.shoulder} in {urdf_path}, expected {nominal_shoulder}"
-            )
-
-    def register_models(self):
-        """Find kinematics models built since the last call and give them the current posture."""
-        with warnings.catch_warnings():
-            # isinstance on deprecated torch.distributed aliases emits FutureWarning.
-            warnings.simplefilter("ignore", FutureWarning)
-            models = [obj for obj in gc.get_objects() if isinstance(obj, KinematicsTensorConfig)]
-        for obj in models:
-            idx_map = obj.link_name_to_idx_map or {}
-            if not all(link in idx_map for link in self._origin):
-                continue
-            ft = obj.fixed_transforms
-            if ft.data_ptr() in self._targets:
-                continue
-            rows = [idx_map[link] for link in self._origin]
-            nominal = torch.as_tensor(np.stack(list(self._origin.values())), dtype=ft.dtype)
-            if not torch.allclose(ft[rows].cpu(), nominal, atol=1e-5):
-                raise RuntimeError("G3 kinematics model does not match the nominal URDF joints")
-            self._targets[ft.data_ptr()] = (ft, rows)
-        log_warn(f"G3 posture applies to {len(self._targets)} kinematics models")
-        self._write()
-
-    def next(self):
-        """Draw the posture of the next trajectory and write it into every model."""
-        self._leg_u = (self._leg_u + _GOLDEN) % 1.0
-        lo, hi = _G3_LEG_SCALE_RANGE
-        self.scale = lo + (hi - lo) * self._leg_u
-        head = np.array([self._rng.uniform(-0.5, 0.5), self._rng.uniform(0.2, 0.49)])
-        self.posture = np.concatenate([head, self.scale * _G3_LEG_OFFSET])
-        self.shoulder = self._shoulder_pos()
-        self._write()
-        return self.posture
-
-    def _posed(self):
-        """Fixed transforms of the posture joints, keyed by child link."""
-        out = {}
-        for (link, mat), delta in zip(self._origin.items(), self.posture):
-            c, s = np.cos(delta), np.sin(delta)
-            rot = np.eye(4)
-            rot[:2, :2] = [[c, -s], [s, c]]
-            out[link] = mat @ rot
-        return out
-
-    def _shoulder_pos(self):
-        posed = self._posed()
-        mat = np.eye(4)
-        for link, origin in self._shoulder_chain:
-            mat = mat @ posed.get(link, origin)
-        return mat[:3, 3]
-
-    def _write(self):
-        mats = np.stack(list(self._posed().values()))
-        for ft, rows in self._targets.values():
-            ft[rows] = torch.as_tensor(mats, dtype=ft.dtype, device=ft.device)
-
-
-def _joint_origin(joint):
-    origin = joint.find("origin")
-    mat = np.eye(4)
-    if origin is not None:
-        mat[:3, :3] = _rpy_matrix([float(v) for v in origin.get("rpy", "0 0 0").split()])
-        mat[:3, 3] = [float(v) for v in origin.get("xyz", "0 0 0").split()]
-    return mat
 
 
 def _generation_failure_path(save_mogen, prefix) -> str:
@@ -303,144 +182,6 @@ def _approach_target_qpos(world_info_dict, tensor_args, approach_to_grasp):
     return qpos
 
 
-def _env_int_range(name, default):
-    try:
-        lo, hi = (int(v) for v in os.environ.get(name, default).split(","))
-    except ValueError:
-        lo, hi = (int(v) for v in default.split(","))
-    lo = max(1, lo)
-    return lo, max(lo, hi)
-
-
-def _finger_close_cfg():
-    """How the approach closes fingers onto the grasp.
-
-    Default: each trajectory draws K uniformly from ``BODEX_FINGER_CLOSE_KNOTS``
-    (``"4,8"``, inclusive) TrajOpt waypoints at the grasp end. Fingers leave
-    ``mogen_init`` at reverse-plan waypoint K (0 = grasp) and reach the grasp at
-    waypoint 1, the last one before the start dwell, along
-    ``_finger_close_profile``; the retimed frames follow the same path position.
-    MotionGen plans with open ``mogen_init`` fingers. Setting
-    ``BODEX_FINGER_CLOSE_STEPS`` closes over the last N retimed frames instead
-    (``"10,20"`` was the previous default), and ``BODEX_FINGER_CLOSE_FRAC`` over
-    the last fraction of frames (``0`` interpolates over the whole path).
-
-    Returns ``("knots", (lo, hi))``, ``("frac", f)``, ``("steps", (lo, hi))`` or
-    ``None`` when disabled.
-
-    On G3 Sharpa the written close is then checked in MuJoCo. A schedule that
-    stays within 1 mm is kept; otherwise each finger is retimed to avoid
-    contact before the grasp frame. ``BODEX_COLLISION_FINGER_CLOSE=0`` skips
-    that pass.
-    """
-    frac = os.environ.get("BODEX_FINGER_CLOSE_FRAC")
-    if frac is not None and frac.strip() != "":
-        try:
-            frac = max(0.0, min(1.0, float(frac)))
-        except ValueError:
-            frac = 0.2
-        return ("frac", frac) if frac > 0.0 else None
-    if os.environ.get("BODEX_FINGER_CLOSE_STEPS", "").strip():
-        return ("steps", _env_int_range("BODEX_FINGER_CLOSE_STEPS", "10,20"))
-    return ("knots", _env_int_range("BODEX_FINGER_CLOSE_KNOTS", "4,8"))
-
-
-FINGER_CLOSE_PROFILES = ("linear", "ease_in", "smoothstep")
-
-
-def _finger_close_profile():
-    """Timing of the finger closure, ``BODEX_FINGER_CLOSE_PROFILE``.
-
-    ``smoothstep`` (3s^2 - 2s^3, default) starts and ends at rest. ``linear``
-    moves at constant speed. ``ease_in`` (s^2) starts at rest and reaches the
-    grasp at twice the linear speed. With the legacy ``BODEX_FINGER_CLOSE_FRAC``
-    set, the default is ``linear`` so that variable restores the old behavior.
-    """
-    default = "linear" if os.environ.get("BODEX_FINGER_CLOSE_FRAC", "").strip() else "smoothstep"
-    profile = os.environ.get("BODEX_FINGER_CLOSE_PROFILE", default).strip().lower()
-    return profile if profile in FINGER_CLOSE_PROFILES else default
-
-
-def _shape_close_alpha(s, profile):
-    if profile == "ease_in":
-        return s * s
-    if profile == "smoothstep":
-        return s * s * (3.0 - 2.0 * s)
-    return s
-
-
-def _finger_close_desc(cfg):
-    profile = _finger_close_profile()
-    if cfg[0] == "frac":
-        return f"last {cfg[1]:.2f} of the retimed approach, {profile}"
-    if cfg[0] == "knots":
-        return (
-            f"last {cfg[1][0]}-{cfg[1][1]} TrajOpt waypoints (random per traj) "
-            f"at the grasp end, {profile}"
-        )
-    return (
-        f"last {cfg[1][0]}-{cfg[1][1]} frames (random per traj) of the retimed approach, {profile}"
-    )
-
-
-def _finger_close_start(t, cfg):
-    """Frame where fingers leave ``mogen_init``; they reach the grasp at ``t - 1``."""
-    if cfg[0] == "frac":
-        if cfg[1] >= 1.0:
-            return 0
-        start = int(math.floor((1.0 - cfg[1]) * t))
-    else:
-        start = t - 1 - random.randint(*cfg[1])
-    return min(t - 2, max(0, start))
-
-
-def _close_fingers_from(robot_pose, init_qpos, grasp_qpos, arm_dof, t0, profile="linear"):
-    """Hold init fingers up to frame ``t0``, then blend to grasp at the last frame
-    along ``profile`` (see ``_finger_close_profile``)."""
-    dof = int(arm_dof) if arm_dof is not None else 7
-    if robot_pose.shape[-1] <= dof or robot_pose.shape[0] == 0:
-        return robot_pose
-    init_h = init_qpos.reshape(-1)[dof : robot_pose.shape[-1]]
-    grasp_h = grasp_qpos.reshape(-1)[dof : robot_pose.shape[-1]]
-    out = robot_pose.clone()
-    t = int(robot_pose.shape[0])
-    if t == 1:
-        alpha = out.new_ones(t)
-    else:
-        idx = torch.arange(t, device=out.device, dtype=out.dtype)
-        alpha = ((idx - t0) / max(t - 1 - t0, 1)).clamp(0.0, 1.0)
-        alpha = _shape_close_alpha(alpha, profile)
-    out[:, dof:] = (1.0 - alpha[:, None]) * init_h + alpha[:, None] * grasp_h
-    return out
-
-
-def _knot_path_index(n_raw, knot, keep_grasp_end):
-    """Index into the flipped plan (see ``_flip_reverse_plan``) of reverse-plan
-    TrajOpt waypoint ``knot``; waypoints 0-1 are the start dwell."""
-    offset = 0 if keep_grasp_end else 2
-    return float(min(max((n_raw - 1) - (knot - offset), 0), n_raw - 1))
-
-
-def _close_fingers_along(robot_pose, progress, init_qpos, grasp_qpos, arm_dof, p0, p1, profile):
-    """Fingers hold init up to path index ``p0`` and reach grasp at ``p1``.
-
-    ``progress`` is each frame's fractional index into the plan waypoints.
-    Returns the poses and the last frame still at init fingers.
-    """
-    dof = int(arm_dof) if arm_dof is not None else 7
-    if robot_pose.shape[-1] <= dof or robot_pose.shape[0] == 0:
-        return robot_pose, 0
-    init_h = init_qpos.reshape(-1)[dof : robot_pose.shape[-1]]
-    grasp_h = grasp_qpos.reshape(-1)[dof : robot_pose.shape[-1]]
-    progress = progress.to(device=robot_pose.device, dtype=robot_pose.dtype)
-    alpha = ((progress - p0) / max(p1 - p0, 1e-6)).clamp(0.0, 1.0)
-    alpha = _shape_close_alpha(alpha, profile)
-    out = robot_pose.clone()
-    out[:, dof:] = (1.0 - alpha[:, None]) * init_h + alpha[:, None] * grasp_h
-    t0 = max(int((progress <= p0).sum()) - 1, 0)
-    return out, t0
-
-
 def _flip_reverse_plan(position, keep_grasp_end: bool):
     """Flip grasp→retract TrajOpt waypoints to retract→grasp.
 
@@ -504,7 +245,7 @@ def _ik_approach_goal(arm_ik, target_qpos, init_ah_qpos, arm_dof, extra_seeds):
     return end_qpos, end_qpos, vel
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser()
 
     parser.add_argument(
@@ -582,7 +323,11 @@ if __name__ == "__main__":
         ),
     )
 
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def build_planner(args, *, batch_size=1, joint=False, table_clearance=0.0, native_solver=None):
+    """Keep CUDA solvers alive across requests from the CLI or the mixed planner."""
     os.environ["BODEX_RANDOMIZE_G3_BASE"] = "1" if args.randomize_g3_base else "0"
     os.environ["BODEX_APPROACH_TO_GRASP"] = "1" if args.approach_to_grasp else "0"
     os.environ["BODEX_IGNORE_NEAR_GRASP_COLLISION"] = (
@@ -593,10 +338,15 @@ if __name__ == "__main__":
     ignore_near_grasp_collision = bool(args.ignore_near_grasp_collision)
     close_pregrasp_collision = bool(args.close_pregrasp_collision)
 
+    if joint and (not approach_to_grasp or close_pregrasp_collision):
+        raise ValueError("Joint planning requires a grasp goal without a proxy hand")
     setup_logger("warn")
-    if approach_to_grasp:
+    if joint:
+        from g3_world import JointWorld, split_world
+        log_warn(f"Joint planning, table clearance {1000 * table_clearance:g} mm throughout")
+    elif approach_to_grasp:
         log_warn("Approach target: grasp (skip pregrasp waypoints)")
-    if ignore_near_grasp_collision:
+    if ignore_near_grasp_collision and not joint:
         log_warn("Trajopt ignores scene collision on grasp and the neighboring frame")
     tensor_args = TensorDeviceType()
     manip_config_data = load_yaml(join_path(get_manip_configs_path(), args.manip_cfg_file))
@@ -616,7 +366,7 @@ if __name__ == "__main__":
 
     assert manip_config_data["world"]["type"] == "dexonomy"
     log_warn(f"Load dexonomy grasp pose from {manip_config_data['world']['template_path']}!")
-    _fc = _finger_close_cfg()
+    _fc = None if joint else _finger_close_cfg()
     if _fc is not None:
         log_warn(
             f"Finger close {_finger_close_desc(_fc)}; "
@@ -693,21 +443,26 @@ if __name__ == "__main__":
         else 1
     )
 
-    tst = time.time()
     mg = None
     arm_iksolver = None
     init_checker = None
+    init_sphere_idx = extra_seeds = None
     dataset = world_generator.dataset
-    for index in range(len(dataset)):
-        sst = time.time()
-        for resample in range(init_clearance_tries):
+
+    def prepare_world(index, item):
+        nonlocal init_checker, init_sphere_idx, shoulder_pos, g3_posture
+        for resample in range(init_clearance_tries if item is None else 1):
             # The posture comes first: object placement in the scene and the
             # reach check below use the shoulder of that posture.
             if posture_sampler is not None:
-                g3_posture = posture_sampler.next()
+                g3_posture = (
+                    posture_sampler.next() if item is None else posture_sampler.apply(item["g3_posture"])
+                )
                 dataset.g3_shoulder_pos = posture_sampler.shoulder
                 shoulder_pos = tensor_args.to_device(posture_sampler.shoulder).view(1, 3)
-            world_info_dict = _load_world_info(dataset, index, resample)
+            world_info_dict = (
+                _load_world_info(dataset, index, resample) if item is None else _collate_world(item)
+            )
             if "missing" in world_info_dict:
                 break
             world_model = [WorldConfig.from_dict(world_info_dict["world_cfg"][0])]
@@ -734,15 +489,21 @@ if __name__ == "__main__":
                 f"(resample {resample}{leg}), {world_info_dict['save_prefix'][0]}"
             )
         else:
+            if item is not None:
+                raise PlanningFailureError("start_clearance")
             log_warn(
                 f"No scene keeps the initial pose {INIT_CLEARANCE} m clear after "
                 f"{init_clearance_tries} tries, {world_info_dict['save_prefix'][0]}"
             )
             _save_generation_failure(save_mogen, world_info_dict, init_ah_qpos, g3_posture)
-            continue
+            return
         if "missing" in world_info_dict:
-            continue
+            return
 
+        return world_info_dict, world_model
+
+    def load_solvers(world_model):
+        nonlocal arm_iksolver, extra_seeds, mg
         if arm_iksolver is None:
             # IK only places the palm. Finger joints are copied from the grasp, and
             # those links are in contact with the object, so adding them here makes
@@ -768,6 +529,7 @@ if __name__ == "__main__":
                 self_collision_check=arm_dof != 7,
                 self_collision_opt=arm_dof != 7,
                 collision_cache=collision_cache,
+                n_collision_envs=batch_size if batch_size > 1 else None,
             )
             arm_iksolver = IKSolver(ik_config)
             extra_seeds = None
@@ -791,28 +553,40 @@ if __name__ == "__main__":
                     extra_seeds = torch.cat([extra_seeds, prior], dim=1)
             if posture_sampler is not None:
                 posture_sampler.register_models()
-        else:
+        elif batch_size == 1:
             arm_iksolver.update_world(world_model)
 
+        motion_world = world_model[0]
+        if joint:
+            motion_world, obj = split_world(motion_world)
         if mg is None:
             motion_gen_cfg = MotionGenConfig.load_from_robot_config(
                 arm_robot_cfg,
-                world_model=world_model[0],
+                world_model=motion_world,
+                trajopt_particle_opt=not joint,
                 collision_activation_distance=0.0,
                 self_collision_check=arm_dof != 7,
                 collision_cache=collision_cache,
-                ignore_near_grasp_collision=ignore_near_grasp_collision,
+                n_collision_envs=batch_size if batch_size > 1 else None,
+                ignore_near_grasp_collision=ignore_near_grasp_collision and not joint,
             )
             mg = MotionGen(motion_gen_cfg)
+            if joint:
+                mg.joint_world = JointWorld(mg, table_clearance, batch_size)
             if posture_sampler is not None:
                 posture_sampler.register_models()
+        elif batch_size == 1:
+            mg.update_world(motion_world)
+        if joint and batch_size == 1:
+            mg.joint_world.update([obj])
 
-            def _ee_fk(q):
-                state = mg.kinematics.get_state(q)
-                return state.ee_position, state.ee_quaternion
-        else:
-            mg.update_world(world_model[0])
-
+    def plan_one(index=None, *, item=None, detour_options=None):
+        sst = time.time()
+        prepared = prepare_world(index, item)
+        if prepared is None:
+            return
+        world_info_dict, world_model = prepared
+        load_solvers(world_model)
         target_qpos = _approach_target_qpos(
             world_info_dict, tensor_args, approach_to_grasp
         )
@@ -823,6 +597,12 @@ if __name__ == "__main__":
                 reach = torch.linalg.norm(palm - shoulder_pos, dim=-1).max()
                 if reach > G3_MAX_REACH:
                     raise PlanningFailureError(f"Out of reach {float(reach):.3f} m")
+            pre_position = None
+            if joint:
+                pre_qpos = _ik_approach_goal(
+                    arm_iksolver, _approach_target_qpos(world_info_dict, tensor_args, False),
+                    init_ah_qpos, arm_dof, extra_seeds,
+                )[0]
             plan_qpos, end_qpos, plan_vel = _ik_approach_goal(
                 arm_iksolver,
                 target_qpos,
@@ -830,7 +610,7 @@ if __name__ == "__main__":
                 arm_dof,
                 extra_seeds,
             )
-            finger_close = _finger_close_cfg()
+            finger_close = None if joint else _finger_close_cfg()
             close_profile = _finger_close_profile()
             close_knots = (
                 random.randint(*finger_close[1])
@@ -878,42 +658,85 @@ if __name__ == "__main__":
                 plan_cfg = MotionGenPlanConfig(
                     enable_finetune_trajopt=False,
                     num_trajopt_seeds=4,
-                    max_attempts=4,
+                    max_attempts=4 if item is None else 1,
                     enable_graph=False,
                     enable_graph_attempt=1,
                     timeout=8.0,
                     ignore_near_grasp_collision=ignore_near_grasp_collision,
                 )
+            retract = init_state
+            if joint:
+                # Both reverse legs are full 29-DoF solves. Do not exempt the
+                # pregrasp leg. Keep its own plan config (MotionGen mutates it).
+                retract = JointState.from_position(pre_qpos)
+                mg.joint_world.grasp.fill_(False)
+                plan_cfg.ignore_near_grasp_collision = False
+                pre_cfg = plan_cfg.clone()
+                first = mg.plan_single_js(retract, init_state, pre_cfg)
+                if not first.success.item():
+                    raise PlanningFailureError(f"pregrasp_{first.status.name}")
+                pre_position = first.optimized_plan.position.clone()
+                mg.joint_world.grasp.fill_(True)
             mogen_result = mg.plan_single_js(
                 start_state=target_state,
-                goal_state=init_state,
+                goal_state=retract,
                 plan_config=plan_cfg,
             )
             if sum(mogen_result.success) == 0:
                 log_warn(f"MoGen fails status={mogen_result.status}")
+                if joint:
+                    raise PlanningFailureError(f"grasp_{mogen_result.status.name}")
                 raise PlanningFailureError("MoGen fails")
         except PlanningFailureError as e:
+            if item is not None:
+                raise
             log_warn(e, world_info_dict["save_prefix"][0])
             _save_generation_failure(save_mogen, world_info_dict, failure_pose, g3_posture)
-            continue
+            return
 
-        robot_pose = _flip_reverse_plan(
-            mogen_result.optimized_plan.position, keep_grasp_end=approach_to_grasp
-        )
+        return finish(item, world_info_dict, world_model, mogen_result.optimized_plan.position,
+                      grasp_plan_qpos, finger_close, close_profile, close_knots, pregrasp_knots,
+                      detour_options, g3_posture, sst, pre_position)
+
+    def finish(item, world_info_dict, world_model, position, grasp_plan_qpos, finger_close,
+               close_profile, close_knots, pregrasp_knots, detour_options, g3_posture, sst, pre_position=None):
+        def _ee_fk(q):
+            state = mg.kinematics.get_state(q)
+            return state.ee_position, state.ee_quaternion
+
+        # The mixed planner compares the same endpoint, including pregrasp.
+        keep_end = approach_to_grasp or item is not None
+        robot_pose = _flip_reverse_plan(position, keep_grasp_end=keep_end)
+        if joint:
+            first = _flip_reverse_plan(pre_position, keep_grasp_end=True)
+            second = robot_pose
+            if (first[-1] - second[0]).abs().max() > 1e-4:
+                raise PlanningFailureError("pregrasp_discontinuity")
+            robot_pose = torch.cat((first, second[1:]))
         n_raw = int(robot_pose.shape[0])
         path_progress = torch.arange(n_raw, device=robot_pose.device, dtype=robot_pose.dtype)
         if arm_dof == 7:
             world_info_dict["robot_pose_raw"] = robot_pose
             detour, detour_m = traj_detour.is_arm_detour(
-                robot_pose, joint_names=mg.kinematics.joint_names, arm_dof=arm_dof
+                robot_pose, joint_names=mg.kinematics.joint_names, arm_dof=arm_dof,
+                **(detour_options or {}),
             )
             if detour:
+                if item is not None:
+                    raise PlanningFailureError("detour")
                 log_warn(traj_detour.format_detour(detour_m), world_info_dict["save_prefix"][0])
                 _save_generation_failure(save_mogen, world_info_dict, robot_pose, g3_posture)
-                continue
-            robot_pose, path_progress = retime_by_ee_speed(
-                robot_pose, _ee_fk, fps=APPROACH_FPS, return_progress=True
-            )
+                return
+            if joint:
+                # Each segment comes to rest at its own endpoint, as on CPU.
+                a = retime_by_ee_speed(first, _ee_fk, fps=APPROACH_FPS)
+                b = retime_by_ee_speed(second, _ee_fk, fps=APPROACH_FPS)
+                robot_pose = torch.cat((a, b[1:]))
+                via_index = len(a) - 1
+            else:
+                robot_pose, path_progress = retime_by_ee_speed(
+                    robot_pose, _ee_fk, fps=APPROACH_FPS, return_progress=True
+                )
             world_info_dict["approach_fps"] = np.array([APPROACH_FPS])
         if finger_close is not None and arm_dof is not None:
             n_frame = int(robot_pose.shape[0])
@@ -924,8 +747,8 @@ if __name__ == "__main__":
                     init_ah_qpos,
                     grasp_plan_qpos,
                     arm_dof,
-                    _knot_path_index(n_raw, close_knots, approach_to_grasp),
-                    _knot_path_index(n_raw, 1, approach_to_grasp),
+                    _knot_path_index(n_raw, close_knots, keep_end),
+                    _knot_path_index(n_raw, 1, keep_end),
                     close_profile,
                 )
                 world_info_dict["finger_close_knots"] = np.array([close_knots])
@@ -942,23 +765,8 @@ if __name__ == "__main__":
                 )
             world_info_dict["finger_close_steps"] = np.array([n_frame - 1 - close_t0])
             world_info_dict["finger_close_profile"] = [close_profile]
-        if approach_to_grasp:
+        if keep_end:
             robot_pose = _snap_last_to_qpos(robot_pose, grasp_plan_qpos)
-        if (
-            finger_close is not None
-            and arm_dof is not None
-            and is_g3_sharpa
-            and os.environ.get("BODEX_COLLISION_FINGER_CLOSE", "1").strip().lower()
-            not in ("0", "false", "no")
-        ):
-            from dexonomy.util.collision_finger_close import apply_collision_finger_close
-
-            robot_pose, close_profile, close_kind = apply_collision_finger_close(
-                robot_pose, world_info_dict, close_t0, close_profile, side
-            )
-            world_info_dict["finger_close_profile"] = [close_profile]
-            if close_kind not in ("keep", "disabled"):
-                log_warn(f"Finger close {close_kind}")
         world_info_dict["robot_pose"] = robot_pose
         world_info_dict["approach_target"] = ["grasp" if approach_to_grasp else "pregrasp"]
         if g3_posture is not None:
@@ -980,6 +788,71 @@ if __name__ == "__main__":
                 pass
             else:
                 raise NotImplementedError
+        if item is not None:
+            from curobo.util.save_helper import dict_piece, dict_select
+
+            output = dict_piece(dict_select(world_info_dict, save_mogen.npy_save_key), 0, 1)
+            output["joint_names"] = save_mogen.kin_model.joint_names
+            if joint:
+                output["pregrasp_index"] = via_index
+            return output
         save_mogen.save_piece(world_info_dict)
-        log_warn(f"Sinlge Time (mogen): {time.time()-sst}")
+        log_warn(f"Single Time (mogen): {time.time()-sst}")
+
+    def plan_many(items, detour_options):
+        """Native multi-world IK followed by reverse joint-space TrajOpt."""
+        from g3_batch import solve
+
+        results = [None] * len(items)
+        rows = []
+        for i, item in enumerate(items):
+            try:
+                info, models = prepare_world(None, item)
+                target = _approach_target_qpos(info, tensor_args, approach_to_grasp)
+                reach = torch.linalg.norm(target[:2, :3] - shoulder_pos, dim=-1).max()
+                if reach > G3_MAX_REACH:
+                    raise PlanningFailureError(f"Out of reach {float(reach):.3f} m")
+                rows.append((i, info, models[0], target))
+            except PlanningFailureError as exc:
+                results[i] = str(exc)
+        if not rows:
+            return results
+
+        load_solvers([rows[0][2]])
+        if native_solver is not None:
+            return native_solver(rows, batch_size, posture_sampler, mg, arm_iksolver,
+                                 init_ah_qpos, extra_seeds, tensor_args, results)
+        finger_close = None if joint else _finger_close_cfg()
+        profile = _finger_close_profile()
+        solutions = solve(rows, batch_size, posture_sampler, mg, arm_iksolver,
+                          init_ah_qpos, extra_seeds, finger_close is not None, joint=joint)
+        for (i, info, model, _), solution in zip(rows, solutions):
+            if isinstance(solution, str):
+                results[i] = solution
+                continue
+            posture = posture_sampler.apply(items[i]["g3_posture"])
+            knots = (random.randint(*finger_close[1])
+                     if finger_close is not None and finger_close[0] == "knots" else None)
+            try:
+                position, endpoint, pre_position = solution
+                results[i] = finish(items[i], info, [model], position, endpoint, finger_close,
+                                    profile, knots, 0, detour_options, posture, None, pre_position)
+            except PlanningFailureError as exc:
+                results[i] = str(exc)
+        return results
+
+    if batch_size > 1:
+        if not is_g3_sharpa or close_pregrasp_collision or not ignore_near_grasp_collision:
+            raise ValueError("Use --batch-size 1 for non-default G3 collision overrides")
+        from g3_posture import load_batched_kinematics
+        load_batched_kinematics()
+        return dataset, plan_many
+    return dataset, plan_one
+
+
+if __name__ == "__main__":
+    dataset, plan_one = build_planner(parse_args())
+    tst = time.time()
+    for index in range(len(dataset)):
+        plan_one(index)
     log_warn(f"Total Time: {time.time()-tst}")
