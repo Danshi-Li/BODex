@@ -31,6 +31,7 @@ from cpu_g3 import Failure
 from cpu_paths import seed_ompl
 from g3_fingers import grasp_collision_enabled
 from g3_side import MANIP, SIDE
+from g3_s import continuations
 from motion_policy import Policy, path_lengths
 from plan_mogen_cpu import (
     arm_setup,
@@ -441,6 +442,9 @@ def summarize(rows):
         "accepted": sum("selected" in row for row in rows),
         "selected": Counter(row["selected"] for row in rows if "selected" in row),
     }
+    reports = [r["regrasp"] for r in rows if "regrasp" in r]
+    if reports:
+        out["regrasp"] = continuations.summary(reports)
     names = ["first", "retry"]
     if any(len(r["attempts"]) > 2 for r in rows):
         names.append("third")
@@ -646,6 +650,7 @@ def main():
     started = time.perf_counter()
     parser = argparse.ArgumentParser(description=__doc__)
     g3_cli.add_arguments(parser)
+    continuations.add_arguments(parser)
     parser.add_argument(
         "input", type=Path, nargs="?", help="succ_grasp directory, NPY, or one path per line (not used with --stream-root)"
     )
@@ -704,6 +709,7 @@ def main():
         parser.error("input is required without --stream-root")
     if args.closure is None:
         args.closure = "profile" if args.target == "pregrasp" else "s"
+    continuations.configure(parser, args)
     if args.target is None:
         args.target = "grasp" if args.closure == "s" else "pregrasp"
     if args.closure == "s":
@@ -778,7 +784,9 @@ def main():
     n_rows = n_acc = 0
     att_fp = (args.stream_root / "stream_attempted.txt").open("a") if stream else None
     gate_saved = time.time()
-    with (args.output / "results.jsonl").open("w") as fp:
+    with ExitStack() as stack:
+        fp = stack.enter_context((args.output / "results.jsonl").open("w"))
+        recovery_log = continuations.log(args, stack)
         for row in run(sources, args, policy):
             if stream:
                 n_rows += 1
@@ -791,6 +799,7 @@ def main():
                 for field in ("plan_start", "eval_start"):
                     if field in attempt:
                         attempt[field] -= started
+            continuations.record(row, recovery_log)
             print(json.dumps(row, allow_nan=False), file=fp, flush=True)
             if not stream:
                 rows.append(row)
@@ -807,6 +816,9 @@ def main():
         print(json.dumps(timing))
         return
     summary = summarize(rows)
+    if args.regrasp:
+        counts = summary.get("regrasp", continuations.summary([]))
+        (args.output / "regrasp/summary.json").write_text(json.dumps(counts, indent=2))
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2))
     seconds = time.perf_counter() - started
     timing = {

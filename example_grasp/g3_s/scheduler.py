@@ -16,7 +16,7 @@ import numpy as np
 import torch
 from g3_pipeline import BatchQueue
 from plan_mogen_mixed import gpu_assignments
-from . import worker
+from . import drop, post_lift, worker
 
 
 def cores():
@@ -92,9 +92,16 @@ class Scheduler:
                 size, mp_context=ctx, initializer=worker.initialize, initargs=settings))
 
         owners = [pool(1) for _ in range(args.cpu_workers)]
-        self._new_eval = lambda: pool(args.eval_workers)
-        self._eval = self._new_eval()
-        self._eval_lock = Lock()
+        self.regrasp_slots = None
+        self._new_eval = lambda: pool(1 if args.regrasp else args.eval_workers)
+        if args.regrasp:
+            # Hold a worker from the simulation until its MjData is consumed.
+            self.regrasp_slots = Queue()
+            for _ in range(args.eval_workers):
+                self.regrasp_slots.put(self._new_eval())
+        else:
+            self._eval = self._new_eval()
+            self._eval_lock = Lock()
         self.gpu = None
         slots = args.batch_size * args.gpu_workers
         self.capacity = BoundedSemaphore(slots)
@@ -114,12 +121,12 @@ class Scheduler:
         self.width = self.free.qsize()
         self.coordinators = stack.enter_context(ThreadPoolExecutor(self.width))
 
-    def simulate(self, data):
+    def simulate(self, data, motion):
         """Lift check on the eval pool. A crashed worker (e.g. a MuJoCo segfault) breaks the whole pool: rebuild it and retry once."""
         for retry in range(2):
             pool = self._eval
             try:
-                return pool.submit(worker.simulate, data).result()
+                return pool.submit(worker.simulate, data, motion).result()
             except BrokenProcessPool:
                 with self._eval_lock:
                     if self._eval is pool:
@@ -142,13 +149,17 @@ class Scheduler:
 
     def process(self, source, output, limit):
         seed = zlib.crc32(str(source).encode(), self.args.seed)
+        motion = post_lift.for_source(self.args.post_lift_settings, seed)
         row = dict(source=str(source), seed=seed, attempts=[])
         owner = self.free.get()
+        continuation = None
+        natural = getattr(self.args, "regrasp_mode", None) == "natural"
 
         def call(fn, *values):
             return owner.submit(fn, source, *values).result()
 
         def execute(attempt):
+            nonlocal continuation
             method = attempt["method"]
             attempt.update(family=method, plan_start=time.perf_counter())
             raw = None
@@ -163,51 +174,115 @@ class Scheduler:
             attempt.update(stat, plan_seconds=time.perf_counter() - attempt["plan_start"])
             if data is None:
                 return
+            attempt["planned"] = True
+            slot = self.regrasp_slots.get() if self.regrasp_slots is not None else None
+            branch = None
             try:
-                try:
-                    meta, states, saved = self.simulate(data)
-                except BrokenProcessPool:
-                    attempt["failure"] = "sim_crash"   # the lift check crashed its worker twice: count the attempt as failed
-                    return
+                if slot is None:
+                    meta, states, saved = self.simulate(data, motion)
+                else:
+                    for retry in range(2):
+                        try:
+                            if continuation is not None:
+                                job = slot.submit(worker.simulate, data, motion)
+                            else:
+                                candidates = self.args.regrasp_max_candidates if natural else None
+                                job = slot.submit(drop.evaluate, source, data, motion, candidates)
+                            meta, states, saved = job.result()
+                            break
+                        except BrokenProcessPool:
+                            slot = self._new_eval()
+                            if retry:
+                                raise
                 attempt.update(meta)
+                frames = meta.get("approach_frames", len(data["robot_pose"]))
                 if not meta["lift"]:
                     attempt["failure"] = "lift"
+                    if natural and meta.get("natural_event"):
+                        # A physical failure still has to pass the normal approach
+                        # and environment checks. Never publish it as a success.
+                        check = call(worker.validate, attempt["alpha"], frames, states, None, True)
+                        if "failure" in check:
+                            attempt["regrasp_rejected"] = check["failure"]
+                        else:
+                            branch = slot.submit(drop.finish, source, None, output, check["approach_key"])
                     return
-                attempt.update(call(worker.validate, attempt["alpha"], len(data["robot_pose"]), states))
+                if "failure" in meta:
+                    return
+                attempt.update(call(worker.validate, attempt["alpha"], frames, states,
+                                    meta.get("post_lift"), slot is not None and not natural))
+                if "failure" in attempt:
+                    return
+                if "post_lift" in meta:
+                    data["post_lift"] = meta["post_lift"]
+                row["file"] = worker.publish(source, output, data, saved)
+                row["selected"] = method
+                if slot is not None and not natural:
+                    branch = slot.submit(drop.finish, source, row["file"], output,
+                                         attempt["approach_key"])
+            except BrokenProcessPool:
+                if "selected" in row:
+                    row["regrasp"] = dict(input=row["file"], mode="squeeze", failure="sim_crash")
+                else:
+                    attempt["failure"] = "sim_crash"
             except (RuntimeError, mj.FatalError) as exc:
                 if "mj_stackAlloc" not in str(exc):
                     raise
                 attempt["failure"] = "sim_mj_stack"
-                return
-            if "failure" not in attempt:
-                row["file"] = worker.publish(source, output, data, saved)
-                row["selected"] = method
+            finally:
+                if slot is not None:
+                    # Both completion paths consume the checkpoint. Only then
+                    # may another coordinator use this evaluator.
+                    if branch is not None:
+                        continuation = branch
+
+                    def release(done):
+                        failed = isinstance(done.exception(), BrokenProcessPool)
+                        self.regrasp_slots.put(self._new_eval() if failed else slot)
+
+                    try:
+                        done = branch if branch is not None else slot.submit(drop.discard)
+                        done.add_done_callback(release)
+                    except BrokenProcessPool:
+                        self.regrasp_slots.put(self._new_eval())
 
         try:
             row.update(call(worker.setup, seed, self.args.draws))
             if "failure" not in row:
                 row["attempts"] = dispatch(seed, limit, self.choose, execute)
-            return row
         finally:
             try:
                 call(worker.release)
             finally:
                 self.free.put(owner)
+        # The normal attempt has ended and its planning scene can be freed.
+        # A failed recovery must never trigger another approach.
+        if continuation is not None:
+            try:
+                row["regrasp"] = continuation.result()
+            except BrokenProcessPool:
+                row["regrasp"] = dict(input=str(source), mode=self.args.regrasp_mode, failure="sim_crash")
+        return row
 
     def rows(self, sources, output, limit):
-        pending = set()
+        pending = {}
         it = iter(sources)
         while True:
             while len(pending) < self.width:
                 source = next(it, None)
                 if source is None:
                     break
-                pending.add(self.coordinators.submit(self.process, source, output, limit))
+                # A stream can draw the same source again before its first
+                # trajectory has been archived. Drain it before reusing its path.
+                if source in pending:
+                    yield pending.pop(source).result()
+                pending[source] = self.coordinators.submit(self.process, source, output, limit)
             if not pending:
                 return
-            done, pending = wait(pending, return_when=FIRST_COMPLETED)
-            for result in done:
-                yield result.result()
+            done, _ = wait(pending.values(), return_when=FIRST_COMPLETED)
+            for source in list(pending):
+                if pending[source] in done:
+                    yield pending.pop(source).result()
 
 
 def run(sources, args, policy):

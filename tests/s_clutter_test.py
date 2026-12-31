@@ -1,5 +1,8 @@
-"""Multi-object state layout and collision checks."""
+"""Multi-object state layout and streaming behaviour of S continuations."""
 
+import argparse
+from io import StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,8 +12,41 @@ from unittest.mock import patch
 import mujoco as mj
 import numpy as np
 
-from g3_s import drop, natural, objects, post_lift, worker
+from g3_s import continuations, drop, natural, objects, post_lift, worker
 from g3_s.gap_check import environment_hit
+
+
+class ContinuationArgsTest(TestCase):
+    @staticmethod
+    def parse(*argv):
+        parser = argparse.ArgumentParser()
+        parser.set_defaults(closure="s")
+        continuations.add_arguments(parser)
+        args = parser.parse_args(argv)
+        continuations.configure(parser, args)
+        return args
+
+    def test_independent_runs(self):
+        plain = self.parse()
+        self.assertFalse(plain.regrasp)
+        self.assertIsNone(plain.post_lift_settings)
+        for argv in [("--regrasp",), ("--regrasp-mode", "squeeze"), ("--regrasp-mode", "natural")]:
+            args = self.parse(*argv, "--post-lift", "none")
+            self.assertTrue(args.regrasp)
+            self.assertIsNone(args.post_lift_settings)
+        for mode in ("random", "mink", "above"):
+            args = self.parse("--post-lift", mode)
+            self.assertFalse(args.regrasp)
+            self.assertEqual(args.post_lift_settings["mode"], mode)
+
+    def test_reject_mixed_runs(self):
+        for argv in [("--regrasp",), ("--regrasp-mode", "squeeze"), ("--regrasp-mode", "natural")]:
+            for mode in ("random", "mink", "above"):
+                with self.subTest(argv=argv, mode=mode), patch("sys.stderr", new_callable=StringIO) as err:
+                    with self.assertRaises(SystemExit) as exc:
+                        self.parse(*argv, "--post-lift", mode)
+                    self.assertEqual(exc.exception.code, 2)
+                    self.assertIn("separately", err.getvalue())
 
 
 class ClutterTest(TestCase):
@@ -101,6 +137,22 @@ class ClutterTest(TestCase):
             save("wrong", 2, .001)
             other = save("second", np.array([[1]]), .02)
             self.assertEqual([t[1] for t in natural.alternatives(src)], [other])
+
+    def test_stream_archives_every_repeated_recovery(self):
+        with TemporaryDirectory() as root:
+            args = SimpleNamespace(output=Path(root)/"run", stream_dest=Path(root)/"dest")
+            log = StringIO()
+            for seq in range(2):
+                report = dict(mode="natural")
+                for key in ("file", "first_attempt"):
+                    path = args.output / "regrasp" / key / "a.npy"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    np.save(path, seq)
+                    report[key] = str(path)
+                continuations.record(dict(regrasp=report), log, args=args, tag=f"_s{seq}")
+            for i, line in enumerate(log.getvalue().splitlines()):
+                for key in ("file", "first_attempt"):
+                    self.assertEqual(np.load(json.loads(line)[key]).item(), i)
 
     def test_closed_loop_retry_uses_only_final_pass(self):
         class Eval:

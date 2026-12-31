@@ -29,6 +29,7 @@ import yaml
 from cpu_g3 import Failure
 from cpu_paths import seed_ompl
 from g3_side import MANIP, SIDE
+from g3_s import continuations
 from g3_fingers import grasp_collision_enabled
 from motion_policy import Policy, path_lengths
 from plan_mogen_cpu import (
@@ -462,6 +463,7 @@ def main():
     started = time.perf_counter()
     parser = argparse.ArgumentParser(description=__doc__)
     g3_cli.add_arguments(parser)
+    continuations.add_arguments(parser)
     parser.add_argument(
         "input", type=Path, nargs="?", help="unused in stream mode"
     )
@@ -509,6 +511,7 @@ def main():
     args = parser.parse_args()
     if args.closure is None:
         args.closure = "profile" if args.target == "pregrasp" else "s"
+    continuations.configure(parser, args)
     if args.target is None:
         args.target = "grasp" if args.closure == "s" else "pregrasp"
     if args.closure == "s":
@@ -703,7 +706,9 @@ def main():
     stamp = time.strftime("%Y%m%d%H%M%S")
     n_in = n_ok = 0
     last = last_gate = time.time()
-    with (args.output / "results.jsonl").open("w") as fp:
+    with ExitStack() as stack:
+        fp = stack.enter_context((args.output / "results.jsonl").open("w"))
+        recovery_log = continuations.log(args, stack)
         for row in run(sources, args, policy):
             n_in += 1
             if HARD_ON and row.get("failure") in sampler.HARD:
@@ -712,6 +717,7 @@ def main():
                 for field in ("plan_start", "eval_start"):
                     if field in attempt:
                         attempt[field] -= started
+            tag = f"_s{stamp}_{n_in}"
             if row.get("file"):
                 sampler.note_success(row["source"])
                 rel = Path(row["file"]).relative_to(args.output / "traj_data")
@@ -723,7 +729,10 @@ def main():
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     if src.exists():
                         shutil.move(str(src), str(dst))
-            print(json.dumps({k: v for k, v in row.items() if k != "attempts"}, allow_nan=False), file=fp, flush=True)
+                row["file"] = str(args.stream_dest / "traj_data" / rel.parent / name)
+            continuations.record(row, recovery_log, args=args, tag=tag)
+            record = {k: v for k, v in row.items() if k != "attempts"}
+            print(json.dumps(record, allow_nan=False), file=fp, flush=True)
             if args.stream_heartbeat:
                 args.stream_heartbeat.touch()
             if time.time() - last_gate > 60:
