@@ -56,12 +56,12 @@ struct Scene {
         : m(m),d(d),palm(palm),obj(obj),mount(torso),target(vec(goal.data())),
           pos(m->nbody),centers(m->ngeom),rot(m->nbody) {
         if(mj_version()!=mjVERSION_HEADER || m->njnt<30 || m->nq!=36+7*(m->njnt-30) ||
-           obj!=m->jnt_bodyid[29] || m->jnt_type[29]!=mjJNT_FREE)
-            throw std::invalid_argument("Expected a G3 scene with a floating target first");
+           obj<1 || obj>=m->nbody || m->body_jntadr[obj]<29)
+            throw std::invalid_argument("Expected a G3 scene with a floating target");
         neighbor.assign(m->nbody,0);
-        for(int j=30;j<m->njnt;++j){
+        for(int j=29;j<m->njnt;++j){
             if(m->jnt_type[j]!=mjJNT_FREE) throw std::invalid_argument("Expected only free surrounding objects");
-            neighbor[m->jnt_bodyid[j]]=1;
+            neighbor[m->jnt_bodyid[j]]=m->jnt_bodyid[j]!=obj;
         }
         first=m->jnt_bodyid[0]; base=m->body_parentid[first];
         last=m->jnt_bodyid[28];

@@ -115,6 +115,9 @@ def prepare(source, reference, seed, start, hand_cfg, names, urdf, draws, target
         record = dataset.load(0, resample=draw)
         if record.get("missing"):
             raise FileNotFoundError(source)
+        if record.get("clutter_unplaceable"):
+            cause = "clutter_unplaceable"
+            continue
         record["g3_posture"] = posture
         if (
             np.linalg.norm(record[target + "_qpos_urdf"][0, :3] - sampler.shoulder)

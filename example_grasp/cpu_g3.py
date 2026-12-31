@@ -71,10 +71,13 @@ class Scene:
         self.closure = None
         self.close_info = {}
         objs = {i for i in range(m.nbody) if m.body(i).name.startswith("obj-")}
-        # The grasp target is the first free joint after the 29 robot joints. In clutter scenes every other
-        # object is part of the static world: it keeps its initial pose and gets a clearance margin like the table.
-        self.obj = {int(m.jnt_bodyid[29])} & objs
+        # Dexonomy preserves scene order, including targets after another free body.
+        target = int(env._obj_active_bodyid)
+        self.obj = {target} & objs
+        self.obj_adr = int(m.jnt_qposadr[m.body_jntadr[target]])
         self.neighbors = objs - self.obj
+        self.obstacle_geoms = {g for g in range(m.ngeom)
+                               if m.geom_bodyid[g] in self.neighbors or m.geom(g).name.startswith("table-container-")}
         self.robot = {i for i in range(m.nbody) if m.body(i).name.startswith("hand-")}
         self.hand = {self.palm}
         for i in range(1, m.nbody):

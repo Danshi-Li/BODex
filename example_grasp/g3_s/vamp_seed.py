@@ -16,14 +16,20 @@ def attach(s):
     assert np.array_equal(s.addr, np.arange(29)) and len(s.obj) == 1  # target only; neighbors are static world
     assert s.hand == set(range(s.palm, max(s.hand) + 1))
     assert len(s.mount) == 2
-    return vamp_g3.Scene(
-        s.m,
-        s.d,
-        s.palm,
-        next(iter(s.obj)),
-        s.m.body("hand-torso_base_link").id,
-        s.goal[:3],
-    )
+    try:
+        return vamp_g3.Scene(
+            s.m,
+            s.d,
+            s.palm,
+            next(iter(s.obj)),
+            s.m.body("hand-torso_base_link").id,
+            s.goal[:3],
+        )
+    except ValueError as exc:
+        # Older native builds only accept the first free joint as target.
+        if "floating target first" in str(exc) or "one floating target" in str(exc):
+            raise Failure("vamp_needs_rebuild") from exc
+        raise
 
 
 def duration(s, a, b):

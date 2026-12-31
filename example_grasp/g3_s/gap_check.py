@@ -1,8 +1,54 @@
 """Distance and pose tests on controller intervals and on recorded moving-object states."""
 
+import hashlib
+
 import numpy as np
 import mujoco as mj
-from .grid import TOL, COS
+from cpu_g3 import Failure
+from .grid import GAP, TOL, COS
+
+TABLE, ROBOT, CLUTTER = 1, 2, 4
+
+
+def approach_key(s, states, mid):
+    """Identify one verified 300 Hz prefix, including the actual collision model.
+
+    Change the version when altering approach acceptance rules. Never use a
+    downsampled trajectory or a source pathname to authorize a cache hit.
+    """
+    model = np.zeros(mj.mj_sizeModel(s.m), dtype=np.uint8)
+    mj.mj_saveModel(s.m, buffer=model)
+    digest = hashlib.sha256(b"G3-S-approach-v1")
+    digest.update(mj.__version__.encode())
+    digest.update(model)
+    for value in ((GAP, TOL, COS), s.goal, mid, states):
+        digest.update(np.ascontiguousarray(value, dtype=np.float64))
+    return digest.hexdigest()
+
+
+def environment_hit(s):
+    """Classify all current contacts together, with table violations first."""
+    # Geometry membership is fixed for the lifetime of this planning scene.
+    flags = getattr(s, "_environment_flags", None)
+    if flags is None:
+        flags = np.zeros(len(s.m.geom_bodyid), dtype=np.uint8)
+        flags[list(s.table_geoms)] = TABLE
+        flags[np.isin(s.m.geom_bodyid, list(s.robot))] = ROBOT
+        flags[list(s.obstacle_geoms)] = CLUTTER
+        s._environment_flags = flags
+    pairs = s.d.contact.geom
+    kinds = flags[pairs[:, 0]] | flags[pairs[:, 1]]
+    if np.any(kinds == (TABLE | ROBOT)):  # Include positive clearance margins.
+        return "table"
+    if np.any(kinds == (ROBOT | CLUTTER)):
+        return "neighbor_collision"
+    return None
+
+
+def check_environment(s):
+    hit = environment_hit(s)
+    if hit:
+        raise Failure(hit)
 
 
 def geom_sets(s):
@@ -23,7 +69,8 @@ def geom_sets(s):
     return h[collide != 0], o[collide != 0]
 
 
-def measure(s, q, mid, hz, init):
+def measure(s, q, mid, hz, init, *, check_environment_contacts=False):
+    obj = s.obj_adr
     m, d = s.m, s.d
     h, o = geom_sets(s)
     assert len(h) > 0
@@ -34,6 +81,8 @@ def measure(s, q, mid, hz, init):
     for i, pose in enumerate(q):
         d.qpos[: len(pose)] = pose
         mj.mj_fwdPosition(m, d)
+        if check_environment_contacts:
+            check_environment(s)
         pos = d.xpos[s.palm]
         best = 0.020
         dv = d.geom_xpos[h] - d.geom_xpos[o]
@@ -60,7 +109,7 @@ def measure(s, q, mid, hz, init):
             abs(d.xquat[s.palm] @ mid[3:7]),
             np.linalg.norm(pos - s.goal[:3]) * 1000,
             max(0.0, 1000 * best),
-            np.linalg.norm(d.qpos[29:31] - init[29:31]) * 1000,
+            np.linalg.norm(d.qpos[obj:obj+2] - init[obj:obj+2]) * 1000,
             float(hit),
         ]
     match = (out[:, 0] <= 1000 * TOL) & (out[:, 1] >= COS)
