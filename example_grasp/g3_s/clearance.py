@@ -33,7 +33,27 @@ def fixed_hand(s):
         mj.mju_mat2Quat(d.xquat[b], d.xmat[b])
     np.testing.assert_allclose(d.xpos[s.palm], s.goal[:3], atol=1e-10, rtol=0)
     mj.mj_collision(m, d)
+    s._fixed_d = d  # neighbor_hit() reads the same contact set
     return table_hit(s, d, hand=True)
+
+
+def neighbor_hit(s):
+    """Hand geoms against the surrounding (static) objects at the exact pose of the last fixed_hand() call.
+
+    Contacts are listed up to the neighbors' planning clearance (G3_NEIGHBOR_CLEARANCE_MM, default 1 mm), so any hit violates it."""
+    m, d = s.m, s._fixed_d
+    neighbors, hand = set(s.neighbors), set(s.hand)
+    hits = []
+    for c in d.contact:
+        a, b = (int(m.geom_bodyid[c.geom[0]]), int(m.geom_bodyid[c.geom[1]]))
+        if b in hand:
+            a, b = b, a
+        if a in hand and b in neighbors:
+            hits.append((float(c.dist * 1000), m.body(a).name, m.body(b).name))
+    if not hits:
+        return None
+    mm, part, other = min(hits)
+    return dict(mm=round(mm, 3), part=part, neighbor=other)
 
 
 def table_hit(s, d, hand=False):

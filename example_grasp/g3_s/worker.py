@@ -65,6 +65,8 @@ def setup(source, seed, draws):
         result = dict(draw=draw, shift_mm=shift / 1000)
     except Failure as exc:
         result = dict(failure=str(exc))
+        if getattr(exc, "detail", None):
+            result["detail"] = exc.detail
     except (RuntimeError, mj.FatalError) as exc:
         if "mj_stackAlloc" not in str(exc):
             raise
@@ -203,6 +205,10 @@ def publish(source, output, data, saved):
     dest = output / "succ_traj" / rel
     for folder in (path.parent, dest.parent):
         folder.mkdir(parents=True, exist_ok=True)
-    np.save(path, data)
+    # the evaluator scans traj_data while the planner writes: rename the finished file into place
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    with open(tmp, "wb") as f:
+        np.save(f, data)
+    os.replace(tmp, path)
     dest.write_bytes(saved)
     return str(path)

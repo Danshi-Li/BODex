@@ -8,7 +8,8 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolE
 from contextlib import ExitStack
 from pathlib import Path
 from queue import Queue
-from threading import BoundedSemaphore
+from concurrent.futures.process import BrokenProcessPool
+from threading import BoundedSemaphore, Lock
 
 import mujoco as mj
 import numpy as np
@@ -89,7 +90,9 @@ class Scheduler:
                 size, mp_context=ctx, initializer=worker.initialize, initargs=settings))
 
         owners = [pool(1) for _ in range(args.cpu_workers)]
-        self.eval = pool(args.eval_workers)
+        self._new_eval = lambda: pool(args.eval_workers)
+        self._eval = self._new_eval()
+        self._eval_lock = Lock()
         self.gpu = None
         slots = args.batch_size * args.gpu_workers
         self.capacity = BoundedSemaphore(slots)
@@ -108,6 +111,20 @@ class Scheduler:
                 self.free.put(owner)
         self.width = self.free.qsize()
         self.coordinators = stack.enter_context(ThreadPoolExecutor(self.width))
+
+    def simulate(self, data):
+        """Lift check on the eval pool. A crashed worker (e.g. a MuJoCo segfault) breaks the whole pool: rebuild it and retry once."""
+        for retry in range(2):
+            pool = self._eval
+            try:
+                return pool.submit(worker.simulate, data).result()
+            except BrokenProcessPool:
+                with self._eval_lock:
+                    if self._eval is pool:
+                        print("eval pool broken: rebuilding", flush=True)
+                        self._eval = self._new_eval()
+                if retry:
+                    raise
 
     def choose(self, used):
         if self.gpu is None:
@@ -145,7 +162,11 @@ class Scheduler:
             if data is None:
                 return
             try:
-                meta, states, saved = self.eval.submit(worker.simulate, data).result()
+                try:
+                    meta, states, saved = self.simulate(data)
+                except BrokenProcessPool:
+                    attempt["failure"] = "sim_crash"   # the lift check crashed its worker twice: count the attempt as failed
+                    return
                 attempt.update(meta)
                 if not meta["lift"]:
                     attempt["failure"] = "lift"

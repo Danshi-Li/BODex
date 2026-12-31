@@ -96,6 +96,12 @@ class SaveHelper:
                 "g3_base_delta",
                 "g3_obj_xy_delta",
                 "g3_posture",
+                # clutter mode (traj_scene_mode=clutter): grasped object and the planned pose of every object
+                "target_index",
+                "target_oid",
+                "target_asset_id",
+                "g3_clutter_keys",
+                "g3_clutter_poses",
                 "contact_point",
                 "contact_frame",
                 "contact_force",

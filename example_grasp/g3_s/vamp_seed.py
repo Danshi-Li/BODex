@@ -13,7 +13,7 @@ CAUSE = ("clear", "self", "table", "object", "gap")
 
 
 def attach(s):
-    assert np.array_equal(s.addr, np.arange(29)) and len(s.obj) == 1
+    assert np.array_equal(s.addr, np.arange(29)) and len(s.obj) == 1  # target only; neighbors are static world
     assert s.hand == set(range(s.palm, max(s.hand) + 1))
     assert len(s.mount) == 2
     return vamp_g3.Scene(

@@ -5,6 +5,7 @@ from dataclasses import replace
 import torch
 
 from g3_fingers import CONTACT_ZONE
+from g3_side import LINK_PREFIXES
 
 
 def split_world(world):
@@ -33,8 +34,7 @@ class JointWorld:
         cfg = mg.kinematics.kinematics_config
         hand = torch.zeros_like(cfg.link_sphere_idx_map, dtype=torch.bool).flatten()
         for name, idx in cfg.link_name_to_idx_map.items():
-            if name.startswith(("right_hand_", "right_thumb_", "right_index_",
-                                "right_middle_", "right_ring_", "right_pinky_")):
+            if name.startswith(tuple(p + "_" for p in LINK_PREFIXES)):
                 hand |= cfg.link_sphere_idx_map.flatten() == idx
         if not hand.any():
             raise ValueError("No G3 hand collision spheres")

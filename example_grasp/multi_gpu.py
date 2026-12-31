@@ -16,6 +16,8 @@ from curobo.util_file import (
 import subprocess
 import multiprocessing
 import datetime
+import signal
+import time
 from collections import defaultdict
 
 # Scene key weight is exp(-min(SCENE_N_CAP, N)), N = succ_traj count of the scene cfg
@@ -63,19 +65,25 @@ def _load_stats(stats_dir, grasp_root):
     return None
 
 
-def _sample_grasps(scene_grasps, succ_count, n_sample, tag, per_key_cap=True):
+def _sample_grasps(scene_grasps, succ_count, n_sample, tag, per_key_cap=True, equal_weight=False):
     """Draw n_sample (grasp path, sample tag) pairs: keys with weight
     exp(-min(SCENE_N_CAP, N)), then grasps of each picked key uniformly.
 
     per_key_cap: weighted draw without replacement, each key at most once, or at most
     n_sample // n_new + 1 times when n_sample > n_new, n_new = number of keys with weight
     1 (no succ_traj yet; all keys if there are none). Otherwise keys are drawn with
-    replacement."""
+    replacement.
+
+    equal_weight: every key has weight 1 whatever its succ_traj count, so with n_sample = number of
+    keys each key is drawn exactly once per pass."""
     if len(scene_grasps) == 0 or n_sample <= 0:
         return []
     scenes = sorted(scene_grasps)
     n_succ = np.array([succ_count.get(s, 0) for s in scenes])
     weight = np.exp(-np.minimum(SCENE_N_CAP, n_succ).astype(np.float64))
+    if equal_weight:
+        n_succ = np.zeros_like(n_succ)
+        weight = np.ones(len(scenes))
     rng = np.random.default_rng()
     if per_key_cap:
         n_new = int((n_succ == 0).sum()) or len(scenes)
@@ -101,6 +109,55 @@ def _sample_grasps(scene_grasps, succ_count, n_sample, tag, per_key_cap=True):
     return [(p, f"{tag}_{k}") for k, p in enumerate(paths)]
 
 
+# A Warp/CUDA "illegal memory access" (error 700) is sticky: the worker process keeps running but every
+# later CUDA call fails, so it produces nothing. Watch the worker log, kill the whole process group on
+# that error and start the worker again; grasps that already have results are skipped on restart.
+_CUDA_FATAL = b"illegal memory access"
+_FAST_FAIL_S = 120
+_MAX_FAST_FAILS = 20
+_MAX_RESTARTS = 50  # a worker that keeps crashing (same grasp every time) gives up so the pass can end; the next pass resamples
+
+
+def _log_line(output_path, msg):
+    with open(output_path, "a") as f:
+        f.write(f"[watchdog][{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}\n")
+
+
+def _run_with_restart(cmd, output_path, poll=10):
+    restarts = fast_fails = 0
+    while True:
+        started = time.time()
+        with open(output_path, "a") as out:
+            proc = subprocess.Popen(cmd, shell=True, stdout=out, stderr=out, start_new_session=True)
+        pos = os.path.getsize(output_path)
+        fatal = False
+        while proc.poll() is None:
+            time.sleep(poll)
+            size = os.path.getsize(output_path)
+            if size > pos:
+                with open(output_path, "rb") as f:
+                    f.seek(max(pos, size - (4 << 20)))
+                    fatal = _CUDA_FATAL in f.read()
+                pos = size
+            if fatal:
+                _log_line(output_path, "CUDA illegal memory access, killing worker")
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                break
+        rc = proc.wait()
+        if rc == 0 and not fatal:
+            return
+        restarts += 1
+        fast_fails = fast_fails + 1 if time.time() - started < _FAST_FAIL_S else 0
+        if restarts > _MAX_RESTARTS or fast_fails >= _MAX_FAST_FAILS:
+            _log_line(output_path, f"give up after {restarts} restarts (rc={rc}, fast fails {fast_fails})")
+            return
+        _log_line(output_path, f"restart {restarts} (rc={rc}, fatal={fatal})")
+        time.sleep(5)
+
+
 def worker(
     gpu_id,
     task,
@@ -113,8 +170,9 @@ def worker(
     randomize_g3_base,
     approach_to_grasp,
     ignore_near_grasp_collision,
+    extra="",
 ):
-    with open(output_path, "a") as output_file:
+    if True:
         python = sys.executable
         if task == "grasp":
             cmd = f"CUDA_VISIBLE_DEVICES={gpu_id} {python} example_grasp/plan_batch_env.py -c {manip_path} -f {save_folder} -m {save_mode} -w {parallel_world}"
@@ -128,11 +186,12 @@ def worker(
                 if ignore_near_grasp_collision
                 else " --no-ignore-near-grasp-collision"
             )
+            cmd += extra
         else:
             cmd = f"CUDA_VISIBLE_DEVICES={gpu_id} {python} example_grasp/plan_mogen_batch.py -c {manip_path} -f {save_folder} -m {save_mode} -t {task}"
         if not skip:
             cmd += " -k"
-        subprocess.call(cmd, shell=True, stdout=output_file, stderr=output_file)
+        _run_with_restart(cmd, output_path)
 
 
 if __name__ == "__main__":
@@ -199,6 +258,11 @@ if __name__ == "__main__":
         help="mogen_dexonomy: succ_traj folder whose per-scene counts weight the scene sampling.",
     )
     parser.add_argument(
+        "--equal_weight",
+        action="store_true",
+        help="mogen_dexonomy: ignore succ_traj counts, every scene key has the same sampling weight.",
+    )
+    parser.add_argument(
         "--n_sample",
         type=int,
         default=None,
@@ -213,6 +277,24 @@ if __name__ == "__main__":
             "If it holds one, take the grasp files and succ_traj counts from the newest "
             "instead of walking the grasp and succ_traj folders."
         ),
+    )
+    parser.add_argument(
+        "--persistent_index",
+        type=str,
+        default=None,
+        help=(
+            "mogen_dexonomy: persistent workers. Skip the folder scan and the fixed grasp list; every worker keeps its models "
+            "loaded and draws batches from this index (dexonomy/script/traj_prefilter.py) until BODEX_PERSIST_STOP exists."
+        ),
+    )
+    parser.add_argument("--persistent_batch", type=int, default=48, help="persistent: grasps per drawn batch")
+    parser.add_argument(
+        "--procs_per_gpu", type=int, default=1, help="persistent: planner processes per GPU (default 1)"
+    )
+    parser.add_argument(
+        "--no_type_weight",
+        action="store_true",
+        help="persistent: draw scene types uniformly instead of with probability proportional to exp(-10 p)",
     )
     parser.add_argument(
         "--randomize-g3-base",
@@ -256,7 +338,13 @@ if __name__ == "__main__":
     grasp_root = os.path.dirname(template_path.split("**")[0].rstrip(os.sep) + os.sep)
     grasp_path_lst = None
     scene_grasps = succ_count = None
-    if (
+    persistent = args.task == "mogen_dexonomy" and args.persistent_index is not None
+    if persistent:
+        # No scan, no sampled list: every worker loads the index and draws its own batches.
+        stats = None
+        all_obj_num = 0
+        original_start = 0
+    elif (
         manip_config_data["world"]["start"] is not None
         and manip_config_data["world"]["end"] is not None
     ):
@@ -321,6 +409,7 @@ if __name__ == "__main__":
             # snapshots without "stat_key" come from a scanner started before the
             # per-template keys; keep that run's with-replacement draw
             per_key_cap=per_key_cap,
+            equal_weight=args.equal_weight,
         )
         grasp_list_path = join_path(runinfo_folder, "grasp_list.txt")
         with open(grasp_list_path + ".tmp", "w") as f:
@@ -333,13 +422,37 @@ if __name__ == "__main__":
         print(f"write {len(sample_lst)} sampled grasps to {grasp_list_path}")
 
     # create tmp manip cfg files
-    for i, gpu_id in enumerate(args.gpu):
+    worker_gpus = list(args.gpu)
+    if persistent:
+        # The dataset starts empty: the workers replace its list with drawn batches.
+        placeholder = join_path(runinfo_folder, "persistent_placeholder.txt")
+        open(placeholder, "w").close()
+        manip_config_data["world"]["template_path"] = placeholder
+        worker_gpus = [g for _ in range(max(1, args.procs_per_gpu)) for g in args.gpu]
+        # Stale heartbeats from a previous run would hide a dead worker from the supervisor.
+        for old in glob(join_path(runinfo_folder, "hb_*")):
+            os.remove(old)
+        print(f"persistent: {len(worker_gpus)} workers on gpus {args.gpu} x {max(1, args.procs_per_gpu)}")
+    for i, gpu_id in enumerate(worker_gpus):
         new_manip_path = join_path(runinfo_folder, str(i) + "_config.yml")
-        manip_config_data["world"]["start"] = int(original_start + (obj_num_lst[:i]).sum())
-        manip_config_data["world"]["end"] = int(original_start + (obj_num_lst[: (i + 1)]).sum())
+        if persistent:
+            manip_config_data["world"]["start"] = 0
+            manip_config_data["world"]["end"] = 1
+        else:
+            manip_config_data["world"]["start"] = int(original_start + (obj_num_lst[:i]).sum())
+            manip_config_data["world"]["end"] = int(original_start + (obj_num_lst[: (i + 1)]).sum())
         write_yaml(manip_config_data, new_manip_path)
 
         output_path = join_path(runinfo_folder, str(i) + "_output.txt")
+        extra = ""
+        if persistent:
+            extra = (
+                f" --persistent_index {args.persistent_index} --persistent_batch {args.persistent_batch}"
+                f" --worker_id {i} --succ_traj_dir {args.succ_traj_dir}"
+                f" --heartbeat {join_path(runinfo_folder, f'hb_{i}')}"
+            )
+            if args.no_type_weight:
+                extra += " --no_type_weight"
 
         p = multiprocessing.Process(
             target=worker,
@@ -355,6 +468,7 @@ if __name__ == "__main__":
                 args.randomize_g3_base,
                 args.approach_to_grasp,
                 args.ignore_near_grasp_collision,
+                extra,
             ),
         )
         p.start()

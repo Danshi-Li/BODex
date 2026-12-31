@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import g3_cli  # noqa: E402  (mode flags -> environment, before g3_side/cpu_g3 read it at import)
+
+g3_cli.apply_early()
+
 import argparse
 import json
 import multiprocessing as mp
@@ -22,11 +26,14 @@ from cpu_g3 import FPS, Failure, Scene
 from cpu_paths import PLANNERS, seed_ompl
 from g3_fingers import grasp_collision_enabled
 from g3_posture import G3PostureSampler
+from g3_side import HAND_CFG, MANIP, SIDE
 from omegaconf import OmegaConf
 from traj_detour import detour_metrics
 
 DEX = Path(dexonomy.sim.__file__).resolve().parents[2]
 CONTENT = Path(__file__).resolve().parents[1] / "src/curobo/content"
+
+
 
 
 def configure_tables():
@@ -43,10 +50,16 @@ def configure_tables():
 def config():
     cfg = OmegaConf.load(DEX / "dexonomy/config/base.yaml")
     cfg.asset_root = str(DEX / "assets")
-    cfg.hand = OmegaConf.load(DEX / "dexonomy/config/hand/g3_sharpa.yaml")
+    cfg.hand = OmegaConf.load(DEX / "dexonomy/config/hand" / HAND_CFG)
     cfg.op = OmegaConf.load(DEX / "dexonomy/config/op/eval.yaml")
     cfg.skip_traj = False
     cfg.tmpl_upd_mode = "disabled"
+    # the mixed pipeline checks the approach push itself; the Dexonomy gate would log through cfg.log_path (needs hydra)
+    cfg.traj_require_clean = False
+    # Space separated hydra style overrides, e.g. "traj_scene_mode=clutter traj_closed_loop=true" (set by g3_cli --scene-mode/--eval-override).
+    extra = os.environ.get("G3_EVAL_OVERRIDES", "").split()
+    if extra:
+        cfg = OmegaConf.merge(cfg, OmegaConf.from_dotlist(extra))
     return cfg
 
 
@@ -95,7 +108,7 @@ def prepare(source, reference, seed, start, hand_cfg, names, urdf, draws, target
         if not scene.start_clear(start):
             raise Failure("start_clearance")
         return record, scene, 0, scene.endpoints(start, rng, target)
-    sampler = G3PostureSampler(urdf, "right_arm_base_link", world.G3_SHOULDER_POS["right"], seed)
+    sampler = G3PostureSampler(urdf, f"{SIDE}_arm_base_link", world.G3_SHOULDER_POS[SIDE], seed)
     dataset = world.DexonomyConfigDataset("dexonomy", str(source), None, None)
     for draw in range(draws):
         posture = sampler.next()
@@ -150,7 +163,7 @@ def trajectory_record(record, raw, traj, pre_index, names, planner, target, clos
     data = {
         k: np.asarray(v).reshape(1, -1)
         for k, v in record.items()
-        if (k.startswith("g3_") and k != "g3_table_asset") or k == "n_evo"
+        if (k.startswith("g3_") and k != "g3_table_asset") or k in ("n_evo", "target_index", "target_oid", "target_asset_id")
     }
     for k in ("pregrasp_qpos", "grasp_qpos", "squeeze_qpos"):
         data[k] = record[k]
@@ -180,7 +193,7 @@ def save_record(path, record, raw, traj, pre_index, names, planner, target, clos
 
 
 def arm_setup():
-    manip = yaml.safe_load((CONTENT / "configs/manip/sharpa/g3_dexonomy.yml").read_text())
+    manip = yaml.safe_load((CONTENT / "configs/manip" / MANIP).read_text())
     robot = yaml.safe_load((CONTENT / "configs/robot" / manip["robot_file_with_arm"]).read_text())
     kin = robot["robot_cfg"]["kinematics"]
     names = [name for group in kin["grad_group_names"] for name in group]
@@ -257,7 +270,7 @@ def separation(paths):
 
     sampled, diff = {}, {}
     for name, q in paths.items():
-        xyz = _fk_wrist(q[:, :7], _origins("right"))
+        xyz = _fk_wrist(q[:, :7], _origins(SIDE))
         arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(xyz, axis=0), axis=1))]
         x = np.linspace(0, arc[-1], 101)
         points = np.stack([np.interp(x, arc, col) for col in xyz.T], axis=1)
@@ -356,6 +369,7 @@ def summarize(rows, names):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    g3_cli.add_arguments(parser)
     parser.add_argument(
         "input", type=Path, help="succ_grasp directory, single npy, or text manifest"
     )

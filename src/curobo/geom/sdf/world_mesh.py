@@ -261,6 +261,17 @@ class WorldMeshCollision(WorldPrimitiveCollision):
 
             self._env_mesh_names[env_idx][:max_nmesh] = name_list
             self._env_n_mesh[env_idx] = max_nmesh
+            if os.environ.get("BODEX_WP_CACHE_EVICT", "") not in ("", "0"):
+                # opt-in: drop warp meshes no env uses any more (persistent workers otherwise
+                # accumulate one BVH per scene object forever -> GPU memory growth / faults)
+                keep = set()
+                for names, n_m in zip(self._env_mesh_names, self._env_n_mesh):
+                    keep.update(n for n in names[:n_m] if n is not None)
+                stale = [k for k in self._wp_mesh_cache if k not in keep]
+                if stale:
+                    wp.synchronize_device(self._wp_device)
+                    for k in stale:
+                        del self._wp_mesh_cache[k]
 
             self.collision_types["mesh"] = True
         if load_obb_obs:

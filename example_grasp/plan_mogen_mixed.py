@@ -1,10 +1,15 @@
 """Plan G3 approaches with first verified success and at most three S attempts."""
 
+import g3_cli  # noqa: E402  (mode flags -> environment, before g3_side/cpu_g3 read it at import)
+
+g3_cli.apply_early()
+
 import argparse
 import json
 import multiprocessing as mp
 import os
 import shutil
+import sys
 import time
 import zlib
 from collections import Counter
@@ -25,6 +30,7 @@ import yaml
 from cpu_g3 import Failure
 from cpu_paths import seed_ompl
 from g3_fingers import grasp_collision_enabled
+from g3_side import MANIP, SIDE
 from motion_policy import Policy, path_lengths
 from plan_mogen_cpu import (
     arm_setup,
@@ -51,7 +57,7 @@ def load_curobo(target, batch_size=1, *, joint=False, table_clearance=0.0):
     import plan_mogen_dexonomy as gpu
 
     flag = "--approach-to-grasp" if target == "grasp" else "--no-approach-to-grasp"
-    _, plan = gpu.build_planner(gpu.parse_args(["-c", "sharpa/g3_dexonomy.yml", flag]),
+    _, plan = gpu.build_planner(gpu.parse_args(["-c", MANIP, flag]),
                                 batch_size=batch_size, joint=joint, table_clearance=table_clearance)
     if batch_size > 1:
         return plan
@@ -69,7 +75,7 @@ def check_lengths(scene, q, policy, attempt):
     if q.ndim != 2 or q.shape[1] != 29 or len(q) < 2 or not np.isfinite(q).all():
         raise Failure("invalid_trajectory")
     # Wrist length is invariant to the constant base and shoulder transform.
-    wrist = _fk_wrist(q[:, :7], _origins("right"))
+    wrist = _fk_wrist(q[:, :7], _origins(SIDE))
     xyz, quat = scene.batch_fk(torch.from_numpy(q))
     lengths = path_lengths(q, 1000 * wrist, 1000 * xyz.numpy(), quat.numpy())
     attempt["lengths"] = lengths
@@ -453,11 +459,195 @@ def summarize(rows):
     return out
 
 
+PREP_FAIL = {"start_clearance", "goal_table", "goal_table_clearance", "start_table_clearance"}
+
+
+class PrepFailCache:
+    """(scene, grasp) pairs already proven to fail the geometric prep checks (hand vs surrounding objects / table at the grasp pose:
+    start_clearance, goal_table, goal_table_clearance) are cached in <path> (TSV: relative grasp name, failed check, absolute path - a list to review/delete later) and never drawn again.
+    Opt-in with --stream-prep-gate (together with --stream-fresh-scan)."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        try:
+            self.s = {ln.split("\t")[0] for ln in self.path.read_text().splitlines() if ln}
+        except OSError:
+            self.s = set()
+        print(f"[prepcache] loaded {len(self.s)} failed (scene, grasp) pairs", flush=True)
+        self.fp = self.path.open("a")
+
+    def __contains__(self, rel):
+        return str(rel) in self.s
+
+    def note(self, row):
+        if row.get("failure") in PREP_FAIL:
+            rel = str(relative_name(Path(row["source"])))
+            if rel not in self.s:
+                self.s.add(rel)
+                print(f"{rel}\t{row['failure']}\t{row['source']}", file=self.fp, flush=True)
+
+
+def fresh_sources(args):
+    """TEMPORARY, opt-in (--stream-fresh-scan): endless source stream over a succ_grasp that is still growing.
+
+    A background thread rescans <succ_grasp> over and over (scene key = the scene directory, its files are the candidate grasps); every
+    finished scan replaces the key table, so a grasp that appeared since the last scan is fed as soon as the next scan ends (keys not yet
+    fed in the current epoch go first, in random order). One random not-yet-attempted grasp per key and epoch; when every key has been
+    fed, a new epoch starts. Skipped like the pass lists: stream_attempted.txt and grasps whose trajectory already exists in <dest>.
+    Ends when <root>/STOP exists or after --stream-recycle-seconds."""
+    import random
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    root, dest = args.stream_succ_grasp, args.stream_dest
+    stop, t0 = args.stream_root / "STOP", time.time()
+    att = args.stream_root / "stream_attempted.txt"
+    attempted = set(att.read_text().split("\n")) if att.exists() else set()
+    state = {"keys": None, "gen": 0}
+
+    def over():
+        return stop.exists() or time.time() - t0 > args.stream_recycle_seconds
+
+    def names(d):
+        try:
+            with os.scandir(d) as it:
+                return d, [e.name for e in it if e.name.endswith("_grasp.npy")]
+        except OSError:
+            return d, []
+
+    def sub(p):
+        try:
+            with os.scandir(p) as it:
+                return [e.path for e in it if e.is_dir()]
+        except OSError:
+            return []
+
+    def scanner():
+        while not over():
+            level = [str(root)]
+            for _ in range(4):   # template / object / scene type / scene
+                level = [c for p in level for c in sub(p)]
+            keys = {}
+            with ThreadPoolExecutor(32) as ex:
+                for d, files in ex.map(names, level):
+                    if files:
+                        keys[d] = files
+            state["keys"] = keys
+            state["gen"] += 1
+            print(f"[fresh] scan {state['gen']}: {len(keys)} scene keys", flush=True)
+            end = time.time() + getattr(args, "stream_scan_pause", 30.0)   # do not hammer the file system between scans
+            while time.time() < end and not over():
+                time.sleep(1)
+
+    threading.Thread(target=scanner, daemon=True).start()
+    cache = getattr(args, "_gate", None)
+    rng = random.Random()
+    done = set()
+    while not over():
+        while state["keys"] is None and not over():
+            time.sleep(5)
+        gen = state["gen"]
+        keys = state["keys"] or {}
+        todo = [k for k in keys if k not in done]
+        rng.shuffle(todo)
+        fed = 0
+        for k in todo:
+            if over():
+                return
+            if state["gen"] != gen:   # a newer scan arrived: recompute the todo list (new keys first)
+                break
+            done.add(k)
+            cands = [f for f in keys[k] if "/".join(Path(k).parts[-4:] + (f,)) not in attempted]
+            rng.shuffle(cands)
+            for f in cands[:8]:
+                source = Path(k) / f
+                rel = str(relative_name(source))
+                if rel in attempted or (cache is not None and rel in cache) or (dest / rel).exists():
+                    continue
+                attempted.add(rel)
+                fed += 1
+                yield source
+                break
+        else:
+            if not todo or fed == 0:   # epoch exhausted without anything new: wait for the next scan
+                while state["gen"] == gen and not over():
+                    time.sleep(5)
+            done.clear()
+
+
+def stream_sources(args):
+    """Persistent mode: one endless, lazily built source stream, so the scheduler window never drains at a chunk end.
+
+    Passes are the same lists the chunked supervisor used (<root>/lists_p<k>, pass 0 may be <root>/lists; missing passes are built with
+    build_list.py, the next one in the background). Skipped: chunks finished by an earlier chunked run (runs/<list>_<chunk>/timing.json),
+    sources attempted by an earlier stream run (stream_attempted.txt) and sources whose trajectory already exists in the destination.
+    Ends when <root>/STOP exists or after --stream-recycle-seconds (the supervisor then restarts the process)."""
+    import subprocess
+
+    root, dest, runs = args.stream_root, args.stream_dest, args.stream_root / "runs"
+    stop, t0 = root / "STOP", time.time()
+    att = root / "stream_attempted.txt"
+    attempted = set(att.read_text().split("\n")) if att.exists() else set()
+    building = {}
+
+    def list_dir(k):
+        d = root / f"lists_p{k}"
+        if d.is_dir():
+            return d
+        if k == 0 and (root / "lists").is_dir():
+            return root / "lists"
+        return None
+
+    def build(k):
+        if k in building or list_dir(k) is not None:
+            return
+        tmp = root / f"lists_p{k}.building"
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+        cmd = [sys.executable, str(args.stream_build), str(args.stream_succ_grasp), str(tmp), str(args.stream_chunk), str(k + 1)]
+        building[k] = (subprocess.Popen(cmd, stdout=subprocess.DEVNULL), tmp)
+
+    def ready(k):
+        build(k)
+        if k in building:
+            proc, tmp = building.pop(k)
+            if proc.wait() != 0:
+                raise RuntimeError(f"build_list failed for pass {k}")
+            os.rename(tmp, root / f"lists_p{k}")
+        return list_dir(k)
+
+    def over():
+        return stop.exists() or time.time() - t0 > args.stream_recycle_seconds
+
+    k = args.stream_start_pass
+    while not over():
+        lists = ready(k)
+        build(k + 1)
+        for chunk in sorted(lists.glob("chunk_*.txt")):
+            if over():
+                return
+            if (runs / f"{lists.name}_{chunk.stem}" / "timing.json").exists():
+                continue
+            for line in chunk.read_text().split("\n"):
+                if not line.strip():
+                    continue
+                if over():
+                    return
+                source = Path(os.path.abspath(line.strip()))
+                rel = str(relative_name(source))
+                if rel in attempted or (dest / rel).exists():
+                    continue
+                attempted.add(rel)
+                yield source
+        k += 1
+
+
 def main():
     started = time.perf_counter()
     parser = argparse.ArgumentParser(description=__doc__)
+    g3_cli.add_arguments(parser)
     parser.add_argument(
-        "input", type=Path, help="succ_grasp directory, NPY, or one path per line"
+        "input", type=Path, nargs="?", help="succ_grasp directory, NPY, or one path per line (not used with --stream-root)"
     )
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -493,7 +683,25 @@ def main():
                         help="S planning attempts per grasp, stop on first verified success (default 3)")
     parser.add_argument("--schedule", choices=("auto", "cpu-first", "gpu-first"),
                         help="S planner assignment policy")
+    parser.add_argument("--stream-root", type=Path, help="persistent mode: <hand>/mixed dir holding the pass lists (see stream_sources)")
+    parser.add_argument("--stream-dest", type=Path, help="persistent mode: traj_data dir the accepted trajectories are written to")
+    parser.add_argument("--stream-succ-grasp", type=Path, help="persistent mode: succ_grasp dir the pass lists are built from")
+    parser.add_argument("--stream-build", type=Path, help="persistent mode: build_list.py")
+    parser.add_argument("--stream-chunk", type=int, default=4000, help="persistent mode: list chunk size of new passes")
+    parser.add_argument("--stream-start-pass", type=int, default=0)
+    parser.add_argument("--stream-prep-gate", action="store_true",
+                        help="TEMPORARY: with --stream-fresh-scan, never draw again a (scene, grasp) that already failed the geometric prep checks (<stream-root>/prep_fail.txt)")
+    parser.add_argument("--stream-fresh-scan", action="store_true",
+                        help="TEMPORARY: feed from a continuously rescanned, still growing succ_grasp instead of the pass lists (see fresh_sources)")
+    parser.add_argument("--stream-recycle-seconds", type=float, default=6 * 3600.0,
+                        help="persistent mode: stop feeding after this long so the process restarts and frees leaked memory")
     args = parser.parse_args()
+    stream = args.stream_root is not None
+    if stream:
+        if not (args.stream_dest and args.stream_succ_grasp and args.stream_build):
+            parser.error("--stream-root needs --stream-dest, --stream-succ-grasp and --stream-build")
+    elif args.input is None:
+        parser.error("input is required without --stream-root")
     if args.closure is None:
         args.closure = "profile" if args.target == "pregrasp" else "s"
     if args.target is None:
@@ -535,14 +743,18 @@ def main():
             worker_counts(args, policy)
         except ValueError as exc:
             parser.error(str(exc))
-    paths = inputs(args.input, args.limit, args.seed)
-    sources = [Path(os.path.abspath(s)) for s in paths]
-    if (
-        not sources
-        or any("\t" in s for s in paths)
-        or len(set(map(relative_name, sources))) != len(sources)
-    ):
-        parser.error("Expected distinct raw succ_grasp paths without reference columns")
+    if stream:
+        args._gate = PrepFailCache(args.stream_root / "prep_fail.txt") if args.stream_prep_gate and args.stream_fresh_scan else None
+        sources = fresh_sources(args) if args.stream_fresh_scan else stream_sources(args)
+    else:
+        paths = inputs(args.input, args.limit, args.seed)
+        sources = [Path(os.path.abspath(s)) for s in paths]
+        if (
+            not sources
+            or any("\t" in s for s in paths)
+            or len(set(map(relative_name, sources))) != len(sources)
+        ):
+            parser.error("Expected distinct raw succ_grasp paths without reference columns")
     configure_tables()
     torch.set_num_threads(1)
     run = parallel_rows if args.mode == "parallel" else serial_rows
@@ -550,7 +762,11 @@ def main():
         run = s_rows
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
-    (args.output / "inputs.txt").write_text("".join(f"{s}\n" for s in sources))
+    if stream:
+        # accepted trajectories go straight into the destination (no per-chunk copy); each file is renamed into place when complete
+        (args.output / "traj_data").symlink_to(args.stream_dest.resolve())
+    else:
+        (args.output / "inputs.txt").write_text("".join(f"{s}\n" for s in sources))
     options = {**vars(args), "policy": cfg, "probabilities": policy.probabilities}
     if args.closure == "s":
         options.pop("probabilities")
@@ -559,20 +775,37 @@ def main():
         json.dumps(options, indent=2, default=str)
     )
     rows = []
+    n_rows = n_acc = 0
+    att_fp = (args.stream_root / "stream_attempted.txt").open("a") if stream else None
+    gate_saved = time.time()
     with (args.output / "results.jsonl").open("w") as fp:
         for row in run(sources, args, policy):
+            if stream:
+                n_rows += 1
+                n_acc += "file" in row
+                print(relative_name(Path(row["source"])), file=att_fp, flush=True)
+                if args._gate is not None:
+                    args._gate.note(row)
             # perf_counter uses a common monotonic clock across these processes.
             for attempt in row["attempts"]:
                 for field in ("plan_start", "eval_start"):
                     if field in attempt:
                         attempt[field] -= started
             print(json.dumps(row, allow_nan=False), file=fp, flush=True)
-            rows.append(row)
+            if not stream:
+                rows.append(row)
             print(
-                len(rows),
+                n_rows if stream else len(rows),
                 [(a["method"], a.get("failure", "pass")) for a in row["attempts"]],
                 flush=True,
             )
+    if stream:
+        seconds = time.perf_counter() - started
+        timing = {"wall_seconds": seconds, "inputs": n_rows, "accepted": n_acc, "inputs_per_hour": n_rows * 3600 / seconds,
+                  "accepted_per_hour": n_acc * 3600 / seconds, "acceptance_rate": n_acc / max(n_rows, 1)}
+        (args.output / "timing_stream.json").write_text(json.dumps(timing, indent=2))
+        print(json.dumps(timing))
+        return
     summary = summarize(rows)
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2))
     seconds = time.perf_counter() - started

@@ -284,6 +284,17 @@ def _g3_base_yaw_std():
     return np.deg2rad(float(os.environ.get("BODEX_G3_BASE_YAW_STD_DEG", "10")))
 
 
+def _clutter_base_forward():
+    """Clutter mode: how far (m) the chassis distribution is moved toward the table. The largest chassis x offset stays the same
+    (the random forward allowance shrinks by this amount), so the chassis spheres still clear the table."""
+    return float(os.environ.get("BODEX_CLUTTER_BASE_FORWARD", "0")) if _clutter_mode() else 0.0
+
+
+def _g3_nominal_offset(side):
+    x, y = G3_NOMINAL_OFFSET[side]
+    return np.array([x + _clutter_base_forward(), y])
+
+
 def _sample_g3_base(rng, side):
     """Chassis XY inside a 10 cm disk around the nominal offset, and a truncated-normal yaw.
 
@@ -292,11 +303,11 @@ def _sample_g3_base(rng, side):
     while True:
         theta = float(rng.uniform(0.0, 2.0 * np.pi))
         radius = G3_BASE_XY_RADIUS * np.sqrt(float(rng.uniform(0.0, 1.0)))
-        if radius * np.cos(theta) <= G3_BASE_MAX_FORWARD:
+        if radius * np.cos(theta) <= G3_BASE_MAX_FORWARD - _clutter_base_forward():
             break
     mean, low, high = np.deg2rad(G3_BASE_YAW_DEG[side])
     yaw = _truncated_normal(rng, mean, _g3_base_yaw_std(), low, high)
-    nominal = np.array(G3_NOMINAL_OFFSET[side])
+    nominal = _g3_nominal_offset(side)
     return nominal + np.array([radius * np.cos(theta), radius * np.sin(theta)]), yaw
 
 
@@ -496,6 +507,172 @@ def _g3_place_obj_xy(cfg, scene_cfg, rng, yaw_rng, shoulder, table):
     return np.zeros(2)
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Clutter mode (BODEX_SCENE_MODE=clutter): every object of the scene is loaded (no container) and the scene moves as one rigid
+# body, so the relative poses of the objects never change. Tabletop experiments do not use any of this.
+def _clutter_mode():
+    return os.environ.get("BODEX_SCENE_MODE", "tabletop").lower() == "clutter"
+
+
+def _clutter_clearance():
+    """Extra distance (m) the arm/hand must keep from NON-target objects; 0 = plain collision-free."""
+    return float(os.environ.get("BODEX_CLUTTER_CLEARANCE", "0"))
+
+
+G3_CLUTTER_XY_TRIES = 128
+
+
+def _clutter_objects(scene_cfg):
+    """Everything that moves with the scene: rigid objects and (pile) the static container."""
+    return [(k, v) for k, v in scene_cfg["scene"].items() if v.get("type") in ("rigid_object", "clutter_container")]
+
+
+def _clutter_footprints(scene_cfg):
+    """{key: XY radius of the posed object about its own origin}."""
+    out = {}
+    for key, o in _clutter_objects(scene_cfg):
+        if o["type"] != "rigid_object":
+            continue
+        pose = np.asarray(o["pose"], dtype=np.float64)
+        out[key] = _g3_obj_xy_radius(
+            o["file_path"], tuple(np.asarray(o["scale"], dtype=np.float64).reshape(-1).tolist()), tuple(pose[3:7].tolist())
+        )
+    return out
+
+
+def _clutter_shift_xy(cfg, scene_cfg, delta_xy):
+    """Move every object and the grasp poses together by delta_xy in place."""
+    for _, o in _clutter_objects(scene_cfg):
+        o["pose"] = np.array(o["pose"], dtype=np.float64, copy=True)
+        o["pose"][:2] += delta_xy
+    if "obj_pose" in cfg:
+        cfg["obj_pose"] = np.array(cfg["obj_pose"], dtype=np.float64, copy=True)
+        cfg["obj_pose"].reshape(-1)[:2] += delta_xy
+    for key in _G3_GRASP_KEYS:
+        if key in cfg:
+            cfg[key] = np.array(cfg[key], dtype=np.float64, copy=True)
+            cfg[key][..., :2] += delta_xy
+
+
+def _clutter_align_grasp_yaw(cfg, scene_cfg, rng, shoulder_xy):
+    """_g3_align_grasp_yaw for a clutter scene: spin ALL objects with the grasp about the target's vertical axis."""
+    grasp = np.asarray(cfg["grasp_qpos"], dtype=np.float64)
+    hand_rot = numpy_quaternion_to_matrix(grasp.reshape(-1, grasp.shape[-1])[-1, 3:7])
+    target = scene_cfg["task"]["obj_name"]
+    obj_pose = np.asarray(scene_cfg["scene"][target]["pose"], dtype=np.float64)
+    to_obj = obj_pose[:2] + G3_POSE_SHIFT[:2] - shoulder_xy
+    yaw = _g3_grasp_yaw(rng, hand_rot[:2, 2], to_obj)
+    rot = _yaw_matrix(yaw)
+    pivot = obj_pose[:3].copy()
+    for _, o in _clutter_objects(scene_cfg):
+        o["pose"] = _rotate_poses(np.asarray(o["pose"], dtype=np.float64), pivot, rot)
+    if "obj_pose" in cfg:
+        cfg["obj_pose"] = _rotate_poses(np.asarray(cfg["obj_pose"]), pivot, rot).reshape(-1)
+    for key in _G3_GRASP_KEYS:
+        if key in cfg:
+            cfg[key] = _rotate_poses(cfg[key], pivot, rot)
+    return yaw
+
+
+def _clutter_edge_margin():
+    """Clearance (m) kept between every object footprint and the tabletop edge / holes / raised parts."""
+    return float(os.environ.get("BODEX_CLUTTER_EDGE_MARGIN", str(G3_OBJ_EDGE_MARGIN)))
+
+
+def _clutter_all_on_table(scene_cfg, radii, support):
+    """Every object centre is over the tabletop and its footprint clears edges, holes and anything raised.
+
+    Scene poses are in the scene frame; the table support lives in the table frame (scene + G3_POSE_SHIFT)."""
+    margin = _clutter_edge_margin()
+    has_container = any(o["type"] == "clutter_container" for _, o in _clutter_objects(scene_cfg))
+    for key, o in _clutter_objects(scene_cfg):
+        if has_container and o["type"] == "rigid_object":
+            continue  # the objects stand inside the container: the container standing on the table is the condition
+        if o["type"] == "clutter_container":
+            # Every outer corner of the container must stand on the table (with the same margin).
+            from dexonomy.util.clutter_scene import container_xy_hull
+
+            pose = np.asarray(o["pose"], dtype=np.float64)
+            hull = container_xy_hull(o["parts"])
+            rot = numpy_quaternion_to_matrix(pose[3:7])[:2, :2]
+            margin = float(os.environ.get("BODEX_CLUTTER_CONTAINER_MARGIN", "0.03"))
+            for pt in hull @ rot.T + pose[:2] + G3_POSE_SHIFT[:2]:
+                if np.any(pt < support["grid_lo"] + margin) or np.any(pt > support["grid_hi"] - margin):
+                    return False
+                if np.any(pt < support["lo"]) or np.any(pt > support["hi"]):
+                    return False
+                if support["on_top"].query(pt)[0] > G3_TOP_GRID_STEP:
+                    return False
+                if support["blocked"] is not None and support["blocked"].query(pt)[0] < margin:
+                    return False
+            continue
+        xy = np.asarray(o["pose"], dtype=np.float64)[:2] + G3_POSE_SHIFT[:2]
+        clearance = radii[key] + margin
+        if np.any(xy < support["grid_lo"] + clearance) or np.any(xy > support["grid_hi"] - clearance):
+            return False
+        if np.any(xy < support["lo"]) or np.any(xy > support["hi"]):
+            return False
+        if support["on_top"].query(xy)[0] > G3_TOP_GRID_STEP:
+            return False
+        if support["blocked"] is not None and support["blocked"].query(xy)[0] < clearance:
+            return False
+    return True
+
+
+def _clutter_place_xy(cfg, scene_cfg, rng, yaw_rng, shoulder, table):
+    """_g3_place_obj_xy for a clutter scene. The target is moved to a random reachable XY of the tabletop, the whole scene
+    follows and is spun about the target (grasp yaw alignment); the draw is kept only if EVERY object ends up on the table.
+    Returns the XY offset, or None when no draw keeps all objects on the table (the caller must treat the scene as unplaceable)."""
+    support = table.get("top_support")
+    if support is None:
+        return None
+    tabletop_z = table["tabletop_z"]
+    target = scene_cfg["task"]["obj_name"]
+    radii = _clutter_footprints(scene_cfg)
+    t_pose = np.asarray(scene_cfg["scene"][target]["pose"], dtype=np.float64)
+    reach = G3_MAX_REACH - G3_OBJ_REACH_MARGIN
+    obj_xy = t_pose[:2] + G3_POSE_SHIFT[:2]
+    palm = _g3_palm_targets(cfg, tabletop_z)
+    palm_off = np.linalg.norm(palm[:, :2] - obj_xy, axis=1).max()
+    drop = shoulder[2] - palm[:, 2].min()
+    if drop >= reach:
+        return None
+    reach_xy = np.sqrt(reach**2 - max(drop, 0.0) ** 2) + palm_off
+    lo = np.maximum(support["lo"], shoulder[:2] - reach_xy)
+    hi = np.minimum(support["hi"], shoulder[:2] + reach_xy)
+    if np.any(lo >= hi):
+        return None
+    for _ in range(G3_CLUTTER_XY_TRIES):
+        xy = rng.uniform(lo, hi)
+        dist_xy = np.linalg.norm(xy - shoulder[:2])
+        if dist_xy < G3_OBJ_MIN_REACH_XY or dist_xy > reach_xy:
+            continue
+        delta = xy - obj_xy
+        trial_cfg = {k: cfg[k] for k in (*_G3_GRASP_KEYS, "obj_pose") if k in cfg}
+        trial_scene = {
+            "task": scene_cfg["task"],
+            "scene": {k: (dict(v) if v.get("type") in ("rigid_object", "clutter_container") else v) for k, v in scene_cfg["scene"].items()},
+        }
+        _clutter_shift_xy(trial_cfg, trial_scene, delta)
+        _clutter_align_grasp_yaw(trial_cfg, trial_scene, copy.deepcopy(yaw_rng), shoulder[:2])
+        if not _clutter_all_on_table(trial_scene, radii, support):
+            continue
+        palm = _g3_palm_targets(trial_cfg, tabletop_z)
+        if np.linalg.norm(palm - shoulder, axis=1).max() <= reach:
+            _clutter_shift_xy(cfg, scene_cfg, delta)
+            return delta
+    return None
+
+
+def _inflated_mesh(file_path, scale, margin):
+    """Object-frame vertices/faces of the scaled mesh grown by `margin` along the vertex normals (non-target obstacles)."""
+    mesh = trimesh.load(file_path, force="mesh", process=False)
+    vert = np.asarray(mesh.vertices, dtype=np.float64) * np.asarray(scale, dtype=np.float64).reshape(-1)
+    mesh = trimesh.Trimesh(vert, np.asarray(mesh.faces), process=False)
+    vert = vert + np.asarray(mesh.vertex_normals) * margin
+    return vert, np.asarray(mesh.faces)
+
+
 @functools.lru_cache(maxsize=None)
 def _g3_table_asset_lst():
     """(kind, asset_dir) of every table_3dgs ("3dgs") and table_mesh ("mesh") asset."""
@@ -624,7 +801,39 @@ def _cap_table_pieces(meshes, max_pieces):
 
 @functools.lru_cache(maxsize=None)
 def _read_g3_mesh_table_asset(asset_dir, *, include_uncapped=False):
-    """Capped collision pieces, XY bounds and tabletop height of a table_mesh asset."""
+    """Capped collision pieces, XY bounds and tabletop height of a table_mesh asset.
+
+    With BODEX_G3_TABLE_CACHE_DIR set, the parsed asset is also kept on disk so that a new process (or a worker
+    restart) does not re-split the meshes and rebuild the heightmap (about 0.2 s per asset, 1000+ assets)."""
+    cache_dir = os.environ.get("BODEX_G3_TABLE_CACHE_DIR")
+    if not cache_dir or include_uncapped:
+        return _read_g3_mesh_table_asset_uncached(asset_dir, include_uncapped=include_uncapped)
+    import hashlib
+    import pickle
+
+    root = _table_mesh_root(asset_dir)
+    stamp = f"{os.path.abspath(asset_dir)}|{G3_TABLE_MAX_PIECES}|{os.path.getmtime(join_path(root, 'config.json'))}"
+    path = os.path.join(
+        cache_dir, f"{os.path.basename(os.path.normpath(asset_dir))}_{hashlib.sha1(stamp.encode()).hexdigest()[:12]}.pkl"
+    )
+    try:
+        with open(path, "rb") as f:
+            return pickle.load(f)
+    except Exception:
+        pass
+    raw = _read_g3_mesh_table_asset_uncached(asset_dir)
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        tmp = f"{path}.tmp{os.getpid()}"
+        with open(tmp, "wb") as f:
+            pickle.dump(raw, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return raw
+
+
+def _read_g3_mesh_table_asset_uncached(asset_dir, *, include_uncapped=False):
     root = _table_mesh_root(asset_dir)
     cfg = load_json(join_path(root, "config.json"))
     meshes = _table_mesh_collision(root, cfg)
@@ -743,11 +952,30 @@ def scenecfg2worldcfg(scene_cfg):
             if g3_table and scene_cfg.get("g3_base_delta") is not None:
                 dx, dy, yaw = scene_cfg["g3_base_delta"]
                 pose = _into_nominal_base(pose, (dx, dy), yaw)
+            if _clutter_mode() and _clutter_clearance() > 0 and obj_name != scene_cfg["task"]["obj_name"]:
+                vertices, faces = _inflated_mesh(obj_cfg["file_path"], obj_cfg["scale"], _clutter_clearance())
+                world_cfg["mesh"][scene_cfg["scene_id"] + obj_name] = {"pose": pose, "vertices": vertices, "faces": faces}
+                continue
             world_cfg["mesh"][scene_cfg["scene_id"] + obj_name] = {
                 "scale": obj_cfg["scale"],
                 "pose": pose,
                 "file_path": obj_cfg["file_path"],
                 "urdf_path": obj_cfg["urdf_path"],
+            }
+        elif obj_cfg["type"] == "clutter_container":
+            world_cfg.setdefault("mesh", {})
+            pose = _g3_turn_pose(obj_cfg["pose"], tabletop_z) if g3_table else obj_cfg["pose"]
+            if g3_table and scene_cfg.get("g3_base_delta") is not None:
+                dx, dy, yaw = scene_cfg["g3_base_delta"]
+                pose = _into_nominal_base(pose, (dx, dy), yaw)
+            # One mesh for the whole container (its convex pieces merged): the planner's mesh cache is limited and a
+            # scene that needs more meshes than the cache holds makes it rebuild the cache (CUDA illegal memory access).
+            parts = obj_cfg["parts"]
+            offsets = np.cumsum([0] + [len(v) for v, _ in parts[:-1]])
+            world_cfg["mesh"][f"{scene_cfg['scene_id']}{obj_name}"] = {
+                "pose": pose,
+                "vertices": np.concatenate([v for v, _ in parts], 0),
+                "faces": np.concatenate([f + o for (_, f), o in zip(parts, offsets)], 0),
             }
         elif obj_cfg["type"] == "plane":
             assert obj_cfg["pose"][3] == 1
@@ -804,6 +1032,8 @@ class DexonomyConfigDataset(Dataset):
     #: Arm shoulder in the robot root frame for the G3 posture of the next load.
     #: The planner sets it when it draws a posture; None uses G3_SHOULDER_POS.
     g3_shoulder_pos = None
+    #: True: load() stops right after the clutter placement draw and returns {"clutter_unplaceable": bool}.
+    probe_only = False
 
     def __init__(self, type, template_path, start, end):
         assert type == "dexonomy"
@@ -919,7 +1149,13 @@ class DexonomyConfigDataset(Dataset):
         scene_path = str(cfg["scene_path"])
         if not os.path.isabs(scene_path):
             scene_path = join_path(get_assets_path(), f"../{scene_path}")
-        scene_cfg = load_scene_cfg(scene_path)
+        clutter = _clutter_mode()
+        if clutter:
+            from dexonomy.util.clutter_scene import load_clutter_scene_cfg
+
+            scene_cfg = load_clutter_scene_cfg(scene_path, int(np.asarray(cfg["target_index"]).reshape(-1)[0]))
+        else:
+            scene_cfg = load_scene_cfg(scene_path)
 
         if os.environ.get("BODEX_FINITE_TABLE") == "g3":
             table = _sample_g3_table(seed_key)
@@ -934,7 +1170,7 @@ class DexonomyConfigDataset(Dataset):
                 if _g3_randomize_base_enabled():
                     base_xy, base_yaw = _sample_g3_base(rng, side)
                 else:
-                    base_xy, base_yaw = np.array(G3_NOMINAL_OFFSET[side]), 0.0
+                    base_xy, base_yaw = _g3_nominal_offset(side), 0.0
                 base_delta = (float(base_xy[0]), float(base_xy[1]), float(base_yaw))
                 scene_cfg["g3_base_delta"] = base_delta
                 shoulder_root = (
@@ -943,12 +1179,41 @@ class DexonomyConfigDataset(Dataset):
                 shoulder = _g3_shoulder(shoulder_root, base_delta)
                 # Then place the object where that chassis pose reaches. Its own
                 # stream leaves the chassis and grasp yaw samples unchanged.
-                if _g3_randomize_obj_xy_enabled():
-                    obj_xy_delta = _g3_place_obj_xy(
+                if clutter:
+                    obj_xy_delta = _clutter_place_xy(
                         cfg, scene_cfg, _g3_rng(f"{seed_key}#objxy"), rng, shoulder, table
                     )
+                    cfg["clutter_unplaceable"] = obj_xy_delta is None
+                    if self.probe_only:
+                        # Placement feasibility only (used by the trajectory prefilter): same table, chassis and
+                        # object-XY draws as a real load, nothing after them.
+                        return {"clutter_unplaceable": obj_xy_delta is None}
+                    if obj_xy_delta is None and os.environ.get("BODEX_CLUTTER_FAST_FAIL", "0").lower() not in (
+                        "0",
+                        "false",
+                        "no",
+                    ):
+                        # The planner discards this draw anyway: skip the yaw alignment, the pose conversions and the
+                        # world mesh build. It needs only what _save_generation_failure reads.
+                        return {
+                            "save_prefix": prefix,
+                            "scene_path": str(cfg["scene_path"]),
+                            "clutter_unplaceable": True,
+                        }
+                    if obj_xy_delta is None:
+                        # No draw keeps every object on the table: leave the scene as is, the planner resamples the table.
+                        obj_xy_delta = np.zeros(2)
+                        _clutter_align_grasp_yaw(cfg, scene_cfg, rng, shoulder[:2])
+                    else:
+                        _clutter_align_grasp_yaw(cfg, scene_cfg, rng, shoulder[:2])
                     cfg["g3_obj_xy_delta"] = np.asarray(obj_xy_delta, dtype=np.float64)
-                _g3_align_grasp_yaw(cfg, scene_cfg, rng, shoulder[:2])
+                else:
+                    if _g3_randomize_obj_xy_enabled():
+                        obj_xy_delta = _g3_place_obj_xy(
+                            cfg, scene_cfg, _g3_rng(f"{seed_key}#objxy"), rng, shoulder, table
+                        )
+                        cfg["g3_obj_xy_delta"] = np.asarray(obj_xy_delta, dtype=np.float64)
+                    _g3_align_grasp_yaw(cfg, scene_cfg, rng, shoulder[:2])
             for key in ("pregrasp_qpos", "grasp_qpos", "squeeze_qpos"):
                 if key not in cfg:
                     continue
@@ -958,6 +1223,11 @@ class DexonomyConfigDataset(Dataset):
             obj_name = scene_cfg["task"]["obj_name"]
             base_delta = scene_cfg.get("g3_base_delta")
             cfg["g3_obj_pose"] = _g3_turn_pose(scene_cfg["scene"][obj_name]["pose"], tabletop_z)
+            if clutter:
+                # Table-frame poses of every object, so the evaluation rebuilds the same scene.
+                items = _clutter_objects(scene_cfg)
+                cfg["g3_clutter_keys"] = "|".join(k for k, _ in items)
+                cfg["g3_clutter_poses"] = np.stack([_g3_turn_pose(o["pose"], tabletop_z) for _, o in items])
             cfg["g3_tabletop_z"] = np.array([tabletop_z], dtype=np.float64)
             # Pose of the table asset frame; the asset is scaled by g3_table_scale.
             cfg["g3_table_pose"] = table["pose"].copy()

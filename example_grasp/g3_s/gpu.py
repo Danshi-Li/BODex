@@ -10,6 +10,7 @@ from .grid import via
 import plan_mogen_dexonomy as g
 from g3_batch import _worlds, _ik, _check_fk
 from g3_world import split_world
+from g3_side import MANIP
 from .batch_gap import MeshGap
 from curobo.rollout.rollout_base import Goal
 from curobo.rollout.arm_base import ArmBase
@@ -62,7 +63,7 @@ class Planner:
 
         ArmBase.cost_fn = cost
         _, self.call = g.build_planner(
-            g.parse_args(["-c", "sharpa/g3_dexonomy.yml", "--approach-to-grasp"]),
+            g.parse_args(["-c", MANIP, "--approach-to-grasp"]),
             batch_size=size,
             joint=True, table_clearance=0.001, native_solver=self.solve,
         )

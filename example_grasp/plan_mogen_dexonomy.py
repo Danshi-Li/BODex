@@ -97,6 +97,25 @@ def _collate_world(item):
     return world_info_dict
 
 
+def _index_stream(dataset, sampler=None, heartbeat=None):
+    """Indices of the grasps to plan.
+
+    Without a sampler this is range(len(dataset)): the fixed list of the config, once. With a persistent sampler the
+    dataset list is replaced by a freshly drawn batch whenever the previous one is done, until the stop file
+    BODEX_PERSIST_STOP exists. The models built by the loop body stay alive across batches."""
+    if sampler is None:
+        yield from range(len(dataset))
+        return
+    stop = os.environ.get("BODEX_PERSIST_STOP")
+    while not (stop and os.path.exists(stop)):
+        dataset.grasp_path_lst = np.array(sampler.draw())
+        for i in range(len(dataset)):
+            if heartbeat:
+                with open(heartbeat, "a"):
+                    os.utime(heartbeat, None)
+            yield i
+
+
 def _arm_hand_sphere_idx(kinematics):
     """Enabled spheres of links that move with an actuated joint: the planned arm
     and its hand. Fixed links such as the chassis, torso and the other arm are left out."""
@@ -323,6 +342,26 @@ def parse_args(argv=None):
         ),
     )
 
+    parser.add_argument(
+        "--persistent_index",
+        type=str,
+        default=None,
+        help=(
+            "Persistent worker: keep the models loaded and keep drawing small batches of grasps from this index "
+            "(dexonomy/script/traj_prefilter.py) until the stop file BODEX_PERSIST_STOP appears, instead of planning "
+            "the fixed list of the config once. Needs --succ_traj_dir."
+        ),
+    )
+    parser.add_argument("--persistent_batch", type=int, default=48, help="grasps per drawn batch")
+    parser.add_argument("--worker_id", type=int, default=0, help="persistent worker number (sampler seed, tags)")
+    parser.add_argument("--succ_traj_dir", type=str, default=None, help="succ_traj folder whose counts weight the draws")
+    parser.add_argument(
+        "--no_type_weight",
+        action="store_true",
+        help="persistent: draw scene types uniformly instead of with probability proportional to exp(-10 p)",
+    )
+    parser.add_argument("--heartbeat", type=str, default=None, help="persistent: file touched at every grasp")
+
     return parser.parse_args(argv)
 
 
@@ -412,8 +451,10 @@ def build_planner(args, *, batch_size=1, joint=False, table_clearance=0.0, nativ
 
     # Table assets add one mesh per convex piece and differ in piece count.
     # CUDA graphs fix the collision cache size, so reserve room up front.
+    # Clutter mode adds one mesh per scene object (up to ~12 objects, the container merged into one mesh) on top of the table pieces.
+    n_cache_meshes = 128 if os.environ.get("BODEX_SCENE_MODE", "tabletop").lower() == "clutter" else 64
     collision_cache = (
-        {"obb": 4, "mesh": 64} if os.environ.get("BODEX_FINITE_TABLE") == "g3" else None
+        {"obb": 4, "mesh": n_cache_meshes} if os.environ.get("BODEX_FINITE_TABLE") == "g3" else None
     )
 
     robot_config_data = load_yaml(
@@ -465,6 +506,15 @@ def build_planner(args, *, batch_size=1, joint=False, table_clearance=0.0, nativ
             )
             if "missing" in world_info_dict:
                 break
+            if "clutter_unplaceable" in world_info_dict and bool(
+                np.asarray(world_info_dict["clutter_unplaceable"]).reshape(-1)[0]
+            ):
+                # Clutter mode: no placement keeps every object on this table; draw another table/chassis.
+                log_warn(
+                    f"Clutter scene does not fit on the sampled table (resample {resample}), "
+                    f"{world_info_dict['save_prefix'][0]}"
+                )
+                continue
             world_model = [WorldConfig.from_dict(world_info_dict["world_cfg"][0])]
             if init_checker is None:
                 init_checker = RobotWorld(
@@ -472,7 +522,7 @@ def build_planner(args, *, batch_size=1, joint=False, table_clearance=0.0, nativ
                         copy.deepcopy(arm_robot_cfg),
                         world_model[0],
                         tensor_args=tensor_args,
-                        n_meshes=64,
+                        n_meshes=n_cache_meshes,
                         collision_activation_distance=0.0,
                     )
                 )
@@ -796,7 +846,17 @@ def build_planner(args, *, batch_size=1, joint=False, table_clearance=0.0, nativ
             if joint:
                 output["pregrasp_index"] = via_index
             return output
+        from dexonomy.util import traj_gate
+
+        _pf = traj_gate.prefilter_reason(robot_pose)
+        if _pf is not None:
+            log_warn(f"Prefilter drop {world_info_dict['save_prefix'][0]}: {_pf}")
+            return
+        # the same succ_grasp can be drawn again in a later pass and then overwrites its traj_data file: count only new files
+        _existed = save_mogen.exist_piece(world_info_dict["save_prefix"])
         save_mogen.save_piece(world_info_dict)
+        if not _existed:
+            traj_gate.note_planned()
         log_warn(f"Single Time (mogen): {time.time()-sst}")
 
     def plan_many(items, detour_options):
@@ -851,8 +911,24 @@ def build_planner(args, *, batch_size=1, joint=False, table_clearance=0.0, nativ
 
 
 if __name__ == "__main__":
-    dataset, plan_one = build_planner(parse_args())
+    args = parse_args()
+    dataset, plan_one = build_planner(args)
+    sampler = None
+    if args.persistent_index:
+        from dexonomy.util.traj_sampler import PersistentSampler
+
+        sampler = PersistentSampler(
+            args.persistent_index,
+            args.succ_traj_dir,
+            worker_id=args.worker_id,
+            batch=args.persistent_batch,
+            type_weight=not args.no_type_weight,
+            log=log_warn,
+        )
     tst = time.time()
-    for index in range(len(dataset)):
+    from dexonomy.util import traj_gate
+
+    for index in _index_stream(dataset, sampler, args.heartbeat):
+        traj_gate.wait_backlog(log_warn)
         plan_one(index)
     log_warn(f"Total Time: {time.time()-tst}")

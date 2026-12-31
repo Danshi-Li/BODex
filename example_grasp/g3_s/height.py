@@ -1,7 +1,7 @@
 """Resolve the three G3 hand targets once, before choosing a trajectory solver."""
 
 import numpy as np
-from .clearance import fixed_hand, check_pose, table_hit, CLEARANCE
+from .clearance import fixed_hand, check_pose, table_hit, neighbor_hit, CLEARANCE
 from cpu_g3 import Failure
 from .joint_sco import arm_goal
 from .robot import start
@@ -57,6 +57,21 @@ def resolve(rec, s):
         hi += 1
     check_pose(s, start, "start")
     initial = s.d.qpos.copy()
+    # Hard grasp-level screening: with the hand model alone (no arm) at the exact lifted grasp pose, the planning clearance to every
+    # surrounding object must hold. (Pregrasp and squeeze poses are not screened: the squeeze deliberately presses into the scene.) Checked before the arm IK, whose collision test lumps neighbors and table into "goal_table".
+    out = translate(rec, s, hi)
+    saved_goal = s.goal
+    try:
+        for name in PHASES[1:2]:
+            s.goal = out[name][0].copy()
+            fixed_hand(s)
+            hit = neighbor_hit(s)
+            if hit:
+                exc = Failure("goal_neighbor")
+                exc.detail = dict(hit, phase=name)
+                raise exc
+    finally:
+        s.goal = saved_goal
     for extra in range(21):
         s.d.qpos[:] = initial
         out = translate(rec, s, hi + extra)

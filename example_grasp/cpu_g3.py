@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import itertools
+import os
 
 import mujoco as mj
 import numpy as np
 import torch
 from cpu_paths import mink_path, ompl_path
+from g3_side import HAND_NAME, SIDE
 from dexonomy.op.eval_data import _shift_g3_tabletop
 from dexonomy.sim import HandCfg, MuJoCo_EvalCfg, MuJoCo_EvalEnv
 from dexonomy.util.file_util import load_scene_cfg
@@ -21,15 +23,28 @@ ARM = 7
 MAX_CONTACT = 0.005
 
 
+HAND_NAMES = ("sharpa_left", "g3_sharpa_left", "g3_left_sharpa") if SIDE == "left" else ("sharpa", "g3_sharpa")
+assert SIDE in ("right", "left")
+
+
 class Failure(Exception):
     """Expected infeasibility, distinct from an input or model error."""
 
 
 class Scene:
     def __init__(self, record, hand_cfg, joint_names):
-        world = load_scene_cfg(str(record["scene_path"]))
-        if sum(o["type"] == "rigid_object" for o in world["scene"].values()) != 1:
-            raise ValueError("Expected a single tabletop target")
+        if "target_index" in record:
+            # Clutter scene: the scene path is a folder; every object is rebuilt, the target is the one grasped.
+            from dexonomy.util.clutter_scene import load_clutter_scene_cfg
+
+            world = load_clutter_scene_cfg(
+                str(record["scene_path"]), int(np.asarray(record["target_index"]).reshape(-1)[0]),
+                container=os.environ.get("G3_CLUTTER_CONTAINER", "pile"),
+            )
+        else:
+            world = load_scene_cfg(str(record["scene_path"]))
+            if sum(o["type"] == "rigid_object" for o in world["scene"].values()) != 1:
+                raise ValueError("Expected a single tabletop target")
         _shift_g3_tabletop(record, world)
         env = MuJoCo_EvalEnv(
             hand_cfg=HandCfg(arm_flag=True, **hand_cfg),
@@ -40,13 +55,13 @@ class Scene:
         )
         self.m, self.d = env._model, env._data
         m = self.m
-        self.palm = m.body("hand-right_hand_C_MC").id
+        self.palm = m.body(f"hand-{SIDE}_hand_C_MC").id
         joints = [m.joint("hand-" + name).id for name in joint_names]
         self.addr = m.jnt_qposadr[joints]
         self.limits = m.jnt_range[joints].T
         self.bounds = self.limits[:, :ARM] + np.array([[0.1], [-0.1]])
-        if record["hand_name"] not in ("sharpa", "g3_sharpa"):
-            raise ValueError("Expected right Sharpa")
+        if record["hand_name"] not in HAND_NAMES:
+            raise ValueError(f"Expected {SIDE} Sharpa")
         for key in ("grasp_qpos", "pregrasp_qpos", "squeeze_qpos"):
             values = record[key]
             if values.shape != (1, 29) or not np.isfinite(values).all():
@@ -55,7 +70,11 @@ class Scene:
         self.pre = record["pregrasp_qpos"][0]
         self.closure = None
         self.close_info = {}
-        self.obj = {i for i in range(m.nbody) if m.body(i).name.startswith("obj-")}
+        objs = {i for i in range(m.nbody) if m.body(i).name.startswith("obj-")}
+        # The grasp target is the first free joint after the 29 robot joints. In clutter scenes every other
+        # object is part of the static world: it keeps its initial pose and gets a clearance margin like the table.
+        self.obj = {int(m.jnt_bodyid[29])} & objs
+        self.neighbors = objs - self.obj
         self.robot = {i for i in range(m.nbody) if m.body(i).name.startswith("hand-")}
         self.hand = {self.palm}
         for i in range(1, m.nbody):
@@ -65,7 +84,7 @@ class Scene:
         # collisions. Enable moving arm/hand against the torso and opposite arm.
         moving = {i for i in self.robot if m.body_weldid[i] != 0}
         self.moving_geoms = np.isin(m.geom_bodyid, list(moving)) & (m.geom_contype != 0)
-        fixed = self.robot - moving - {m.body("hand-right_arm_base_link").id}
+        fixed = self.robot - moving - {m.body(f"hand-{SIDE}_arm_base_link").id}
         fixed_geoms = np.isin(m.geom_bodyid, list(fixed)) & (m.geom_contype != 0)
         m.geom_contype[fixed_geoms] |= 4
         m.body_contype[list(fixed)] |= 4
@@ -73,7 +92,7 @@ class Scene:
         m.body_conaffinity[list(moving)] |= 4
         # Bits 3..7 pair each proximal arm link with distal links separated
         # by at least three joints, plus the hand. Keep neighboring housings out.
-        arm = [m.body(f"hand-right_arm_link{i}").id for i in range(1, 8)]
+        arm = [m.body(f"hand-{SIDE}_arm_link{i}").id for i in range(1, 8)]
         for offset, link in enumerate(arm[:5]):
             distal = set(arm[offset + 3 :]) | self.hand
             bit = 1 << (offset + 3)
@@ -82,7 +101,7 @@ class Scene:
             m.geom_conaffinity[self.moving_geoms & np.isin(m.geom_bodyid, list(distal))] |= bit
             m.body_conaffinity[list(distal)] |= bit
         # The first link is seated inside the torso at its mounting joint.
-        self.mount = {m.body("hand-right_arm_link1").id, m.body("hand-torso_base_link").id}
+        self.mount = {m.body(f"hand-{SIDE}_arm_link1").id, m.body("hand-torso_base_link").id}
         if not self.obj or not np.allclose(
             env.get_active_obj_pose()[:3], record["g3_obj_pose"].reshape(7)[:3], atol=1e-6
         ):
@@ -104,6 +123,13 @@ class Scene:
             raise ValueError("Missing G3 collision table")
         self.table_clearance = float(distance)
         m.geom_margin[self.table_geoms] = distance
+        # Clutter: surrounding objects keep the same planning clearance (G3_NEIGHBOR_CLEARANCE_MM overrides it).
+        if self.neighbors:
+            gap = float(os.environ.get("G3_NEIGHBOR_CLEARANCE_MM", "1.0")) / 1000
+            ng = np.flatnonzero(np.isin(m.geom_bodyid, list(self.neighbors)) & ((m.geom_contype | m.geom_conaffinity) != 0))
+            m.geom_margin[ng] = gap
+            for body in self.neighbors:
+                m.body_margin[body] = m.geom_margin[m.geom_bodyid == body].max()
         # MuJoCo culls body pairs before narrow-phase contact generation.
         for body in np.unique(m.geom_bodyid[self.table_geoms]):
             m.body_margin[body] = m.geom_margin[m.geom_bodyid == body].max()
@@ -166,7 +192,7 @@ class Scene:
         # Query distances only against the scene. Inflating every robot geom
         # here also inflates finger self-contact and can exhaust MuJoCo's arena.
         m, d = self.m, self.d
-        scene = np.isin(m.geom_bodyid, [0, *self.obj]) & (
+        scene = np.isin(m.geom_bodyid, [0, *self.obj, *self.neighbors]) & (
             (m.geom_contype | m.geom_conaffinity) != 0
         )
         planes = m.geom_type == mj.mjtGeom.mjGEOM_PLANE

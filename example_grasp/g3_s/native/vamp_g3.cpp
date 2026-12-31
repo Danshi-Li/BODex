@@ -49,14 +49,20 @@ struct Scene {
     std::vector<P> pos,centers;
     std::vector<R> rot;
     std::vector<int> moving,hand,object;
+    std::vector<char> neighbor;  // clutter: other free bodies, static world obstacles
     std::vector<std::pair<int,int>> near;
     int blocks=0, states=0, queries=0;
     Scene(mjModel* m,mjData* d,int palm,int obj,int torso,const std::array<double,3>& goal)
         : m(m),d(d),palm(palm),obj(obj),mount(torso),target(vec(goal.data())),
           pos(m->nbody),centers(m->ngeom),rot(m->nbody) {
-        if(mj_version()!=mjVERSION_HEADER || m->nq!=36 || m->njnt!=30 ||
+        if(mj_version()!=mjVERSION_HEADER || m->njnt<30 || m->nq!=36+7*(m->njnt-30) ||
            obj!=m->jnt_bodyid[29] || m->jnt_type[29]!=mjJNT_FREE)
-            throw std::invalid_argument("Expected a G3 scene with one floating target");
+            throw std::invalid_argument("Expected a G3 scene with a floating target first");
+        neighbor.assign(m->nbody,0);
+        for(int j=30;j<m->njnt;++j){
+            if(m->jnt_type[j]!=mjJNT_FREE) throw std::invalid_argument("Expected only free surrounding objects");
+            neighbor[m->jnt_bodyid[j]]=1;
+        }
         first=m->jnt_bodyid[0]; base=m->body_parentid[first];
         last=m->jnt_bodyid[28];
         while(last+1<m->nbody && m->body_parentid[last+1]>=first) ++last;
@@ -141,9 +147,9 @@ struct Scene {
             int a=m->geom_bodyid[c.geom[0]], b=m->geom_bodyid[c.geom[1]];
             if(a<first||a>last)std::swap(a,b);
             if(a<first||a>last)continue;
-            if(b==0||b==obj){
+            if(b==0||b==obj||neighbor[b]){
                 if(touch && a>=palm && b==obj)continue;
-                return b==0?2:3;
+                return b==obj?3:2;
             }
             if(c.dist< -1e-5 && !(a==first && b==mount))return 1;
         }

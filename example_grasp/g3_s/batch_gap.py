@@ -7,6 +7,8 @@ from curobo.geom.types import WorldConfig
 from .grid import GAP
 from .batch_margin import margins, penalty
 
+from g3_side import LINK_PREFIXES
+
 
 class MeshGap:
     def __init__(self, mg, args, size):
@@ -18,16 +20,7 @@ class MeshGap:
         self.links = [
             k
             for k in kin.link_name_to_idx_map
-            if k.startswith(
-                (
-                    "right_hand",
-                    "right_thumb",
-                    "right_index",
-                    "right_middle",
-                    "right_ring",
-                    "right_pinky",
-                )
-            )
+            if k.startswith(LINK_PREFIXES)
         ]
         self.ids = (
             torch.cat([kin.get_sphere_index_from_link_name(k) for k in self.links])
