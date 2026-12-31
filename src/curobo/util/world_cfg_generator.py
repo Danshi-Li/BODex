@@ -619,6 +619,17 @@ def _clutter_all_on_table(scene_cfg, radii, support):
     return True
 
 
+def _clutter_min_reach_xy():
+    """Smallest shoulder-to-target XY distance (m) of a clutter placement (default G3_OBJ_MIN_REACH_XY)."""
+    return float(os.environ.get("BODEX_CLUTTER_MIN_REACH_XY", str(G3_OBJ_MIN_REACH_XY)))
+
+
+def _clutter_place_retries():
+    """How many (table, chassis, placement) draws a clutter scene gets before it is called unplaceable (default 4; 1 = the
+    old single draw). The first draw is the unconditioned one."""
+    return max(1, int(os.environ.get("BODEX_CLUTTER_PLACE_RETRIES", "4")))
+
+
 def _clutter_place_xy(cfg, scene_cfg, rng, yaw_rng, shoulder, table):
     """_g3_place_obj_xy for a clutter scene. The target is moved to a random reachable XY of the tabletop, the whole scene
     follows and is spun about the target (grasp yaw alignment); the draw is kept only if EVERY object ends up on the table.
@@ -645,7 +656,7 @@ def _clutter_place_xy(cfg, scene_cfg, rng, yaw_rng, shoulder, table):
     for _ in range(G3_CLUTTER_XY_TRIES):
         xy = rng.uniform(lo, hi)
         dist_xy = np.linalg.norm(xy - shoulder[:2])
-        if dist_xy < G3_OBJ_MIN_REACH_XY or dist_xy > reach_xy:
+        if dist_xy < _clutter_min_reach_xy() or dist_xy > reach_xy:
             continue
         delta = xy - obj_xy
         trial_cfg = {k: cfg[k] for k in (*_G3_GRASP_KEYS, "obj_pose") if k in cfg}
@@ -918,22 +929,56 @@ def _g3_table_scales():
     return load_json(G3_TABLE_SCALE_FILE)["assets"]
 
 
-def _sample_g3_table(path):
+G3_MIN_SHOULDER_GAP = {"right": 0.32, "left": 0.30}
+
+
+def _g3_min_shoulder_gap(side=None):
+    """Minimum (shoulder height - tabletop height) in m: the default joint distribution of robot and table.
+
+    Below about 0.3 m the arm's start posture hits the table (start-clearance pass rate ~0, measured), so the table is drawn
+    conditioned on the shoulder height. Defaults per arm side (the left arm tolerates 0.02 m less); BODEX_G3_MIN_SHOULDER_GAP
+    overrides both sides and 0 turns the constraint off."""
+    env = os.environ.get("BODEX_G3_MIN_SHOULDER_GAP")
+    if env not in (None, ""):
+        return float(env)
+    return G3_MIN_SHOULDER_GAP.get(side, 0.0)
+
+
+def _sample_g3_table(path, max_tabletop_z=None):
     """Pick a table asset and a scale per grasp, independent of the chassis and
     yaw samples.
 
     Every table_3dgs and table_mesh asset is equally likely. A table_mesh asset
     then faces the robot with either long edge, equally likely. The scale is
     one of the fixed scales of that asset in G3_TABLE_SCALE_FILE, equally likely.
+
+    max_tabletop_z (m) conditions the draw on the shoulder height: (asset, scale) pairs whose tabletop is higher are
+    redrawn (the first draw is the unconditioned one, so max_tabletop_z=None or an accepted first draw is unchanged).
+    The recorded tabletop_z of each scale is used, so rejected tables are never loaded.
     """
     asset_lst = _g3_table_asset_lst()
     rng = _g3_rng(f"{path}#table")
-    kind, asset_dir = asset_lst[int(rng.integers(len(asset_lst)))]
-    name = os.path.basename(os.path.normpath(asset_dir))
-    scales = _g3_table_scales()[kind].get(name)
-    if scales is None:
-        raise KeyError(f"No fixed scale for {kind} table {name} in {G3_TABLE_SCALE_FILE}")
-    scale = scales["scale"][int(_g3_rng(f"{path}#tabletop").integers(len(scales["scale"])))]
+    scale_rng = _g3_rng(f"{path}#tabletop")
+    best = None
+    for _ in range(1 if max_tabletop_z is None else 64):
+        kind, asset_dir = asset_lst[int(rng.integers(len(asset_lst)))]
+        name = os.path.basename(os.path.normpath(asset_dir))
+        scales = _g3_table_scales()[kind].get(name)
+        if scales is None:
+            raise KeyError(f"No fixed scale for {kind} table {name} in {G3_TABLE_SCALE_FILE}")
+        k = int(scale_rng.integers(len(scales["scale"])))
+        tz = scales.get("tabletop_z")
+        if max_tabletop_z is None or tz is None:
+            break
+        if best is None or tz[k] < best[3]:
+            best = (kind, asset_dir, scales["scale"][k], tz[k])
+        if tz[k] <= max_tabletop_z:
+            break
+    else:
+        kind, asset_dir, scale_k, _ = best
+        scales = {"scale": [scale_k]}
+        k = 0
+    scale = scales["scale"][k]
     if kind == "mesh":
         return _load_g3_mesh_table_asset(asset_dir, int(rng.choice([-1, 1])), scale)
     return _load_g3_table_asset(asset_dir, scale)
@@ -1158,31 +1203,43 @@ class DexonomyConfigDataset(Dataset):
             scene_cfg = load_scene_cfg(scene_path)
 
         if os.environ.get("BODEX_FINITE_TABLE") == "g3":
-            table = _sample_g3_table(seed_key)
-            tabletop_z = table["tabletop_z"]
-            scene_cfg["g3_table"] = table
-            scene_cfg["g3_tabletop_z"] = tabletop_z
-            if cfg["hand_name"] in ("sharpa", "sharpa_left", "g3_sharpa"):
+            sharpa = cfg["hand_name"] in ("sharpa", "sharpa_left", "g3_sharpa")
+            side = _g3_side(cfg["hand_name"])
+            shoulder_root = G3_SHOULDER_POS[side] if self.g3_shoulder_pos is None else self.g3_shoulder_pos
+            # Optional joint constraint: the tabletop stays at least BODEX_G3_MIN_SHOULDER_GAP below the shoulder (the
+            # arm's start posture hits the table otherwise), so the table is drawn conditioned on the shoulder height.
+            gap = _g3_min_shoulder_gap(side)
+            max_tz = float(shoulder_root[2]) - gap if (gap > 0 and sharpa) else None
+            tries = _clutter_place_retries() if (clutter and sharpa) else 1
+            for attempt in range(tries):
+                # attempt 0 uses the original streams; a clutter scene that cannot be placed gets a new table and chassis draw
+                key = seed_key if attempt == 0 else f"{seed_key}#try{attempt}"
+                table = _sample_g3_table(key, max_tz)
+                if not sharpa:
+                    break
                 # Sample the chassis pose first. Object alignment then uses the
                 # shoulder of that chassis pose.
-                side = _g3_side(cfg["hand_name"])
-                rng = _g3_rng(seed_key)
+                rng = _g3_rng(key)
                 if _g3_randomize_base_enabled():
                     base_xy, base_yaw = _sample_g3_base(rng, side)
                 else:
                     base_xy, base_yaw = _g3_nominal_offset(side), 0.0
                 base_delta = (float(base_xy[0]), float(base_xy[1]), float(base_yaw))
-                scene_cfg["g3_base_delta"] = base_delta
-                shoulder_root = (
-                    G3_SHOULDER_POS[side] if self.g3_shoulder_pos is None else self.g3_shoulder_pos
-                )
                 shoulder = _g3_shoulder(shoulder_root, base_delta)
+                if not clutter:
+                    break
                 # Then place the object where that chassis pose reaches. Its own
                 # stream leaves the chassis and grasp yaw samples unchanged.
+                obj_xy_delta = _clutter_place_xy(cfg, scene_cfg, _g3_rng(f"{key}#objxy"), rng, shoulder, table)
+                if obj_xy_delta is not None:
+                    break
+            seed_key = key
+            tabletop_z = table["tabletop_z"]
+            scene_cfg["g3_table"] = table
+            scene_cfg["g3_tabletop_z"] = tabletop_z
+            if sharpa:
+                scene_cfg["g3_base_delta"] = base_delta
                 if clutter:
-                    obj_xy_delta = _clutter_place_xy(
-                        cfg, scene_cfg, _g3_rng(f"{seed_key}#objxy"), rng, shoulder, table
-                    )
                     cfg["clutter_unplaceable"] = obj_xy_delta is None
                     if self.probe_only:
                         # Placement feasibility only (used by the trajectory prefilter): same table, chassis and
