@@ -64,6 +64,8 @@ def dispatch(seed, limit, choose, execute):
         execute(attempt)
         attempt["seconds"] = time.perf_counter() - t
         attempts.append(attempt)
+        if attempt.get("failure", "").startswith("post_lift_"):
+            break
         if "failure" not in attempt:
             if not (attempt["lift"] and attempt["sim_ok"] and attempt["table_clear"]):
                 raise RuntimeError("Missing final simulation verdict")
