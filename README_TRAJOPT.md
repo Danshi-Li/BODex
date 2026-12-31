@@ -47,4 +47,5 @@ python example_grasp/plan_traj.py stream --side right --scene-mode clutter --clo
 
 - Argument parsing and the env mapping were checked; a short stream run (120 inputs) through `plan_traj.py stream` with CLI switches only was run in a temp copy (120 inputs: failure mix start_clearance ~75%, goal_neighbor ~10%, same as env-based production; clutter mode confirmed via flags only).
 - Not re-verified in this merged tree: the old cuRobo-only (non-joint) clutter flow, the `batch` and `cpu` entries on real data, GPU scheduling paths.
-- Binaries (`*.so`) and LFS assets are not committed; the repo's asset files remain LFS pointers.
+- Binaries (`*.so`) are not committed. Put the native deps (`sco_cpu.so`, `native_geo.so`, `vamp_g3.so`, mink, ompl, ...) in `<repo>/moplan-deps` (git-ignored; on the dev machine a copy of the former `bodex-ump-deps/moplan-deps`) and put it first on `PYTHONPATH`: `PYTHONPATH=<repo>/moplan-deps:<repo>/src:<repo>/example_grasp:<Dexonomy-private>`.
+- `src/curobo/content/assets/object` is a symlink to `Dexonomy-private/assets/object` that is not tracked; create it on a new machine.
