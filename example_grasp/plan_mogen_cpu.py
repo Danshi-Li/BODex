@@ -293,7 +293,7 @@ def run(job):
 
 
 def relative_name(source):
-    root = next((p for p in source.parents if p.name == "succ_grasp"), source.parent)
+    root = next((p for p in source.parents if p.name in ("succ_grasp", "traj_data", "succ_traj")), source.parent)
     return source.relative_to(root)
 
 

@@ -1,6 +1,7 @@
 """Shared S options and reporting for the batch and streaming planners."""
 
 import json
+import os
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -22,6 +23,8 @@ def configure(parser, args):
     if args.regrasp and args.regrasp_mode is None:
         args.regrasp_mode = "squeeze"
     args.regrasp = args.regrasp_mode is not None
+    scene = getattr(args, "scene_mode", None) or os.environ.get("BODEX_SCENE_MODE")
+    args.use_saved = scene == "clutter" and (args.regrasp_mode == "squeeze" or args.post_lift != "none")
     if args.regrasp and args.post_lift != "none":
         parser.error("Run --regrasp or --regrasp-mode separately from --post-lift motion")
     if args.regrasp and args.closure != "s":

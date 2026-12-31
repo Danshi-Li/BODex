@@ -652,7 +652,7 @@ def main():
     g3_cli.add_arguments(parser)
     continuations.add_arguments(parser)
     parser.add_argument(
-        "input", type=Path, nargs="?", help="succ_grasp directory, NPY, or one path per line (not used with --stream-root)"
+        "input", type=Path, nargs="?", help="Directory, NPY or list. Clutter squeeze and post-lift use saved traj_data / succ_traj pairs."
     )
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -753,14 +753,21 @@ def main():
         args._gate = PrepFailCache(args.stream_root / "prep_fail.txt") if args.stream_prep_gate and args.stream_fresh_scan else None
         sources = fresh_sources(args) if args.stream_fresh_scan else stream_sources(args)
     else:
-        paths = inputs(args.input, args.limit, args.seed)
+        if args.use_saved:
+            from g3_s.saved import sources as saved_sources
+            try:
+                paths = [str(p) for p in saved_sources(args.input, args.limit)]
+            except (OSError, ValueError) as exc:
+                parser.error(str(exc))
+        else:
+            paths = inputs(args.input, args.limit, args.seed)
         sources = [Path(os.path.abspath(s)) for s in paths]
         if (
             not sources
             or any("\t" in s for s in paths)
             or len(set(map(relative_name, sources))) != len(sources)
         ):
-            parser.error("Expected distinct raw succ_grasp paths without reference columns")
+            parser.error("Expected distinct input paths without reference columns")
     configure_tables()
     torch.set_num_threads(1)
     run = parallel_rows if args.mode == "parallel" else serial_rows
@@ -790,7 +797,7 @@ def main():
         for row in run(sources, args, policy):
             if stream:
                 n_rows += 1
-                n_acc += "file" in row
+                n_acc += "selected" in row
                 print(relative_name(Path(row["source"])), file=att_fp, flush=True)
                 if args._gate is not None:
                     args._gate.note(row)

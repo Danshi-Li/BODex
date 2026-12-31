@@ -467,7 +467,7 @@ def main():
     parser.add_argument(
         "input", type=Path, nargs="?", help="unused in stream mode"
     )
-    parser.add_argument("--stream-index", type=Path, required=True)
+    parser.add_argument("--stream-index", type=Path, help="Raw grasp sampler index, unused for saved trajectories")
     parser.add_argument("--stream-succ-dir", type=Path, required=True)
     parser.add_argument("--stream-batch", type=int, default=1100)
     parser.add_argument("--stream-stop", type=Path, required=True)
@@ -512,6 +512,8 @@ def main():
     if args.closure is None:
         args.closure = "profile" if args.target == "pregrasp" else "s"
     continuations.configure(parser, args)
+    if not args.use_saved and not args.stream_index:
+        parser.error("--stream-index is required for raw grasp sampling")
     if args.target is None:
         args.target = "grasp" if args.closure == "s" else "pregrasp"
     if args.closure == "s":
@@ -672,11 +674,17 @@ def main():
             os.replace(tmp, d / "grasp_blacklist.txt")
             self.bad_dirty = False
 
-    sampler = HardListSampler(str(args.stream_index), str(args.stream_succ_dir), worker_id=0,
-                                batch=args.stream_batch, log=lambda m: print(f"[sampler] {m}", flush=True))
-    sampler.load_bad()
+    sampler = None
+    if not args.use_saved:
+        sampler = HardListSampler(str(args.stream_index), str(args.stream_succ_dir), worker_id=0,
+                                  batch=args.stream_batch, log=lambda m: print(f"[sampler] {m}", flush=True))
+        sampler.load_bad()
 
     def stream():
+        if args.use_saved:
+            from g3_s.saved import sources as saved_sources
+            yield from saved_sources(args.stream_succ_dir, args.stream_max_inputs, args.stream_stop)
+            return
         n = 0
         while not args.stream_stop.exists() and n < args.stream_max_inputs:
             for ln in sampler.draw():
@@ -711,7 +719,7 @@ def main():
         recovery_log = continuations.log(args, stack)
         for row in run(sources, args, policy):
             n_in += 1
-            if HARD_ON and row.get("failure") in sampler.HARD:
+            if sampler is not None and HARD_ON and row.get("failure") in sampler.HARD:
                 sampler.hard_fail(row["source"], row["failure"], row.get("detail"))
             for attempt in row["attempts"]:
                 for field in ("plan_start", "eval_start"):
@@ -719,7 +727,8 @@ def main():
                         attempt[field] -= started
             tag = f"_s{stamp}_{n_in}"
             if row.get("file"):
-                sampler.note_success(row["source"])
+                if sampler is not None:
+                    sampler.note_success(row["source"])
                 rel = Path(row["file"]).relative_to(args.output / "traj_data")
                 name = rel.name[: -len("_grasp.npy")] + f"_s{stamp}_{n_ok}_grasp.npy"
                 n_ok += 1
@@ -730,20 +739,23 @@ def main():
                     if src.exists():
                         shutil.move(str(src), str(dst))
                 row["file"] = str(args.stream_dest / "traj_data" / rel.parent / name)
+            if row.get("selected") == "saved_squeeze":
+                n_ok += 1
             continuations.record(row, recovery_log, args=args, tag=tag)
-            record = {k: v for k, v in row.items() if k != "attempts"}
+            record = row if args.use_saved else {k: v for k, v in row.items() if k != "attempts"}
             print(json.dumps(record, allow_nan=False), file=fp, flush=True)
             if args.stream_heartbeat:
                 args.stream_heartbeat.touch()
-            if time.time() - last_gate > 60:
+            if sampler is not None and time.time() - last_gate > 60:
                 last_gate = time.time()
                 sampler.save_counts()
                 sampler.save_bad()
             if time.time() - last > 300:
                 last = time.time()
                 print(f"[stream] {time.strftime('%F %T')} inputs={n_in} accepted={n_ok} in {time.perf_counter() - started:.0f} s", flush=True)
-    sampler.save_counts()
-    sampler.save_bad()
+    if sampler is not None:
+        sampler.save_counts()
+        sampler.save_bad()
     print(f"[stream] finished inputs={n_in} accepted={n_ok} in {time.perf_counter() - started:.0f} s", flush=True)
 
 

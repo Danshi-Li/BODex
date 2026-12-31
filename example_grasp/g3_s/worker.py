@@ -164,7 +164,7 @@ def candidate(source, attempt, seed, raw=None):
     return attempt, None
 
 
-def simulate(data, motion=None, *, before_step=None, after_step=None, begin=None):
+def simulate(data, motion=None, *, reference=None, before_step=None, after_step=None, begin=None):
     """Run the stock lift test in isolation. Never publish a provisional lift."""
     t = time.perf_counter()
     states = []
@@ -240,6 +240,10 @@ def simulate(data, motion=None, *, before_step=None, after_step=None, begin=None
                 frames, remainder = divmod(count - 1, interval)
                 if remainder or frames < 1 or lift <= 0.:
                     raise RuntimeError("Expected a frame-aligned upward lift")
+                if reference is not None:
+                    from .saved import verify_replay
+                    verify_replay(reference, rollout, frames)
+                    rollout = {**reference, **{k: data[k] for k in ("target_index", "target_oid", "target_asset_id") if k in data}}
                 del states[count:]
                 for key in ("traj_state_qpos", "traj_ctrl_qpos"):
                     rollout[key] = rollout[key][:frames]

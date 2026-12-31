@@ -16,7 +16,7 @@ import numpy as np
 import torch
 from g3_pipeline import BatchQueue
 from plan_mogen_mixed import gpu_assignments
-from . import drop, post_lift, worker
+from . import drop, post_lift, saved, worker
 
 
 def cores():
@@ -30,6 +30,8 @@ def cores():
 
 
 def defaults(args):
+    if getattr(args, "use_saved", False):
+        args.gpu_workers = 0
     if args.gpu_workers is None:
         args.gpu_workers = torch.cuda.device_count()
     if args.batch_size is None:
@@ -94,12 +96,12 @@ class Scheduler:
         owners = [pool(1) for _ in range(args.cpu_workers)]
         self.regrasp_slots = None
         self._new_eval = lambda: pool(1 if args.regrasp else args.eval_workers)
-        if args.regrasp:
+        if not args.use_saved and args.regrasp:
             # Hold a worker from the simulation until its MjData is consumed.
             self.regrasp_slots = Queue()
             for _ in range(args.eval_workers):
                 self.regrasp_slots.put(self._new_eval())
-        else:
+        elif not args.use_saved:
             self._eval = self._new_eval()
             self._eval_lock = Lock()
         self.gpu = None
@@ -148,6 +150,13 @@ class Scheduler:
         return "trajopt" if "trajopt" not in used else "vamp_trajopt"
 
     def process(self, source, output, limit):
+        if getattr(self.args, "use_saved", False):
+            owner = self.free.get()
+            try:
+                return owner.submit(saved.process, source, output, self.args.seed,
+                                    self.args.post_lift_settings).result()
+            finally:
+                self.free.put(owner)
         seed = zlib.crc32(str(source).encode(), self.args.seed)
         motion = post_lift.for_source(self.args.post_lift_settings, seed)
         row = dict(source=str(source), seed=seed, attempts=[])
