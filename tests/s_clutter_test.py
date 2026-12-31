@@ -1,5 +1,7 @@
 """Multi-object state layout and collision checks."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
@@ -7,7 +9,7 @@ from unittest.mock import patch
 import mujoco as mj
 import numpy as np
 
-from g3_s import objects, post_lift, worker
+from g3_s import drop, natural, objects, post_lift, worker
 from g3_s.gap_check import environment_hit
 
 
@@ -26,6 +28,37 @@ class ClutterTest(TestCase):
         self.cat = np.r_[0, np.ones(29), 2, 2, 2].astype(np.int8)
         self.env = SimpleNamespace(_model=m, _data=d, _obj_active_bodyid=self.target,
                                    _force_categories=lambda: self.cat)
+
+    def test_middle_target_uses_its_own_pose_velocity_and_contacts(self):
+        branch = drop.Recovery()
+        branch.bind_target(self.env)
+        self.assertEqual((branch.qadr, branch.vadr), (36, 35))
+        self.assertEqual(branch.cat[-3:].tolist(), [3, 2, 3])
+        self.assertEqual(self.cat[-3:].tolist(), [2, 2, 2])
+        self.d.qpos[36] += .01
+        pose = objects.active_pose(self.env, self.d.qpos)
+        np.testing.assert_allclose(pose, [.21, 0., .1, 1., 0., 0., 0.])
+        np.testing.assert_allclose(objects.active_pose(self.env, self.d.qpos[None])[0], pose)
+        self.d.qvel[-4] = -.08
+        rec = dict(robot_pose=np.zeros((2, 29)), g3_obj_pose=pose.copy())
+        capture = natural.NaturalCapture(None, rec, 2)
+        capture.bind_target(self.env)
+        self.d.qpos[38] += .05
+        capture.observe(self.env, 10, True, False)
+        for i in range(11, 20):
+            capture.observe(self.env, i, False, False)
+        self.assertIsNone(capture.event)
+        self.d.qvel[37] = -.09
+        capture.observe(self.env, 20, False, False)
+        self.assertEqual(capture.event["kind"], "slip")
+
+    def test_replay_resets_miss_reference(self):
+        rec = dict(robot_pose=np.zeros((2, 29)), g3_obj_pose=self.d.qpos[36:43])
+        capture = natural.NaturalCapture(None, rec, 2)
+        capture.fk = self.d
+        capture.begin(30)
+        self.assertIsNone(capture.fk)
+        self.assertEqual(capture.split, 30)
 
     def test_container_remains_an_obstacle_with_one_free_object(self):
         m = mj.MjModel.from_xml_string(
@@ -53,6 +86,21 @@ class ClutterTest(TestCase):
         self.assertIsNone(environment_hit(scene))
         scene.d.contact.geom = np.array([[1, 30]])
         self.assertEqual(environment_hit(scene), "neighbor_collision")
+
+    def test_natural_candidates_match_instance_even_with_identical_asset_ids(self):
+        with TemporaryDirectory() as root:
+            def save(name, index, x):
+                path = Path(root) / (name + "_grasp.npy")
+                pose = np.zeros((1, 29))
+                pose[0, 0], pose[0, 3] = x, 1.
+                np.save(path, dict(scene_path="same", target_oid="block", target_index=index,
+                                   hand_name="sharpa", **{k: pose for k in natural.PHASES}))
+                return path
+
+            src = save("first", 1, 0.)
+            save("wrong", 2, .001)
+            other = save("second", np.array([[1]]), .02)
+            self.assertEqual([t[1] for t in natural.alternatives(src)], [other])
 
     def test_closed_loop_retry_uses_only_final_pass(self):
         class Eval:

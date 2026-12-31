@@ -2,13 +2,14 @@
 
 import numpy as np
 from scipy.spatial.transform import Rotation
-from .grid import COS, GAP, TOL
+from .grid import COS, GAP, TOL, endpoint_gap
 from native_geo import query
 
 
 class Geometry:
     def __init__(self, c):
         self.c = c
+        self.endpoint_only = False
         s = c.s
         m = c.model
         m.geom_margin[:] = s.m.geom_margin
@@ -43,7 +44,12 @@ class Geometry:
         margin[:, 1] = c.s.table_clearance
         self.anchor = None
         self.anchor_grad = np.zeros((len(q), 7))
-        if hit.any():
+        if self.endpoint_only:
+            margin[:, 0], slope = endpoint_gap(goal)
+            normal = z / np.maximum(goal[:, None], 1e-10)
+            g[:, 0, :7] -= slope[:, None] * np.einsum("ij,ijk->ik", normal, j[:, :3])
+            pre.fill(False)
+        elif hit.any():
             h = self.anchor = int(hit.argmax())
             width = max(goal[h] - 0.012, 1e-6)
             u = np.clip((goal - 0.012) / width, 0, 1)

@@ -64,12 +64,22 @@ def sample_seed(nodes, t, at):
 
 class Motion:
     def __init__(self, s, goal, alpha, *, vertices=None, via_index=None):
-        if not 0.05 <= alpha <= 0.30:
+        # A recovery starts near the landed object. No pregrasp waypoint,
+        # directional penalty or intermediate IK is needed for this segment.
+        self.endpoint_only = alpha is None
+        if self.endpoint_only and vertices is not None:
+            raise ValueError("Regrasp needs an endpoint seed")
+        if not self.endpoint_only and not 0.05 <= alpha <= 0.30:
             raise ValueError("Expected alpha in [0.05, 0.30]")
         if vertices is None:
             if via_index is not None:
                 raise ValueError("A via index requires a VAMP path")
-            self.cost, self.q = setup(s, goal, alpha)
+            if self.endpoint_only:
+                self.cost = JointCost(s, s.goal[:7].copy(), np.array([0., 0., 1.]))
+                self.cost.midweights.fill(0.)
+                self.q = np.linspace(s.start, goal, N)
+            else:
+                self.cost, self.q = setup(s, goal, alpha)
             cp = PchipInterpolator(np.arange(N), self.q)(GRE * (N - 1))
             n = 3
         else:
@@ -85,7 +95,7 @@ class Motion:
             n = 1
         self.ref = timing(s, self.q)
         limits = qmat(s)
-        cp[:2] = start
+        cp[:2] = s.start if self.endpoint_only else start
         cp[-2:] = goal
         self.init = np.r_[cp.ravel(), self.ref / 4]
         self.bounds = np.stack(
@@ -99,6 +109,15 @@ class Motion:
         self.calls = 0
 
         self.geometry = Geometry(self.cost)
+        if self.endpoint_only:
+            self.geometry.endpoint_only = True
+            # Recover the usual arm buffer over the first 60% of the spline.
+            # The measured start can be inside the buffer, never outside limits.
+            u = np.clip(GRE[2:-2] / .60, 0., 1.)
+            weight = 1 - u * u * (3 - 2 * u)
+            bounds = self.bounds[:, :-1].reshape(2, K, J)
+            bounds[0, 2:-2, :7] -= weight[:, None] * np.maximum(s.bounds[0] - s.start[:7], 0)
+            bounds[1, 2:-2, :7] += weight[:, None] * np.maximum(s.start[:7] - s.bounds[1], 0)
         self.substeps = n
         self.points, self.free = (B, FREE[::3]) if n == 1 else (FINE, FREE)
         self.grid = np.arange(len(self.points) - 1)
@@ -136,6 +155,8 @@ class Motion:
             1 - np.linalg.norm(a.rad[:-1], axis=1) / 0.045, 0, 1
         )
         gate = np.maximum(taper, np.maximum(a.entered[:-1], spatial))
+        if self.endpoint_only:
+            gate.fill(0.)
         weight = np.sqrt(gate * n * 3.2 / T) * 374.0
         idx = np.flatnonzero(weight > 0)
         delta = a.dp[idx]

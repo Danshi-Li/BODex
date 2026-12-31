@@ -55,7 +55,7 @@ def resolve(rec, s):
         s.set_table_clearance(CLEARANCE)
     while not clear(hi):
         hi += 1
-    check_pose(s, start, "start")
+    check_pose(s, getattr(s, "start", start), "start")
     initial = s.d.qpos.copy()
     # Hard grasp-level screening: with the hand model alone (no arm) at the exact lifted grasp pose, the planning clearance to every
     # surrounding object must hold. (Pregrasp and squeeze poses are not screened: the squeeze deliberately presses into the scene.) Checked before the arm IK, whose collision test lumps neighbors and table into "goal_table".
