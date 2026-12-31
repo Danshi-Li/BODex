@@ -54,8 +54,7 @@ def config():
     cfg.op = OmegaConf.load(DEX / "dexonomy/config/op/eval.yaml")
     cfg.skip_traj = False
     cfg.tmpl_upd_mode = "disabled"
-    # the mixed pipeline checks the approach push itself; the Dexonomy gate would log through cfg.log_path (needs hydra)
-    cfg.traj_require_clean = False
+    # Dexonomy's push gate (traj_require_clean) keeps its config default; bodex-ump runs set it off with --eval-override traj_require_clean=false
     # Space separated hydra style overrides, e.g. "traj_scene_mode=clutter traj_closed_loop=true" (set by g3_cli --scene-mode/--eval-override).
     extra = os.environ.get("G3_EVAL_OVERRIDES", "").split()
     if extra:

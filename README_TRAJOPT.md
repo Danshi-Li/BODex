@@ -49,3 +49,5 @@ python example_grasp/plan_traj.py stream --side right --scene-mode clutter --clo
 - Not re-verified in this merged tree: the old cuRobo-only (non-joint) clutter flow, the `batch` and `cpu` entries on real data, GPU scheduling paths.
 - Binaries (`*.so`) are not committed. Put the native deps (`sco_cpu.so`, `native_geo.so`, `vamp_g3.so`, mink, ompl, ...) in `<repo>/moplan-deps` (git-ignored; on the dev machine a copy of the former `bodex-ump-deps/moplan-deps`) and put it first on `PYTHONPATH`: `PYTHONPATH=<repo>/moplan-deps:<repo>/src:<repo>/example_grasp:<Dexonomy-private>`.
 - `src/curobo/content/assets/object` is a symlink to `Dexonomy-private/assets/object` that is not tracked; create it on a new machine.
+
+- `traj_require_clean` (Dexonomy push gate) now keeps its config default (on), as in the clutter-joint production. Former bodex-ump runs forced it off: pass `--eval-override traj_require_clean=false` (or `G3_EVAL_OVERRIDES=traj_require_clean=false`) to reproduce them.
